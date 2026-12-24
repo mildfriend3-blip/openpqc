@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openpqc.dev/schemas/plugin-protocol.schema.json",
+  "title": "OpenPQC External Scanner Adapter Protocol v1",
+  "type": "object",
+  "required": ["protocolVersion", "adapter", "findings"],
+  "properties": {
+    "protocolVersion": { "const": "openpqc.adapter/v1" },
+    "adapter": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "capabilities": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "findings": { "type": "array" }
+  }
+}

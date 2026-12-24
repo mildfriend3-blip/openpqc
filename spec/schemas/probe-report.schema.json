@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openpqc.dev/schemas/probe-report.schema.json",
+  "title": "OpenPQC Runtime Probe Report",
+  "type": "object",
+  "required": ["schemaVersion", "timestamp", "results"],
+  "properties": {
+    "schemaVersion": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "results": { "type": "array" },
+    "drift": { "type": "array" }
+  }
+}

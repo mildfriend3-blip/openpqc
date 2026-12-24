@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openpqc.dev/schemas/conformance-report.schema.json",
+  "title": "OpenPQC Conformance & Interop Report",
+  "type": "object",
+  "required": ["schemaVersion", "timestamp", "summary", "tests"],
+  "properties": {
+    "schemaVersion": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "runtime": { "type": "string" },
+    "summary": {
+      "type": "object",
+      "required": ["total", "passed", "failed"],
+      "properties": {
+        "total": { "type": "integer" },
+        "passed": { "type": "integer" },
+        "failed": { "type": "integer" }
+      }
+    },
+    "tests": { "type": "array" }
+  }
+}

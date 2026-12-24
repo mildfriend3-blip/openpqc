@@ -1,0 +1,28 @@
+name: OpenPQC CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  openpqc-test-and-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: Run unit & red-team security tests
+        run: go test -v ./...
+      - name: Build OpenPQC & standalone verifier
+        run: |
+          go build -o bin/openpqc ./cmd/openpqc
+          go build -o bin/pqcverify ./cmd/pqcverify
+      - name: Run PQC conformance lab
+        run: ./bin/openpqc conform --out conformance.json --html conformance.html
+      - name: Run PQC-MigBench
+        run: ./bin/openpqc bench --corpus examples/demo-corpus --truth examples/demo-corpus/ground-truth.json --out bench.json

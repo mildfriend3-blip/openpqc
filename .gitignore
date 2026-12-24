@@ -1,0 +1,8 @@
+bin/
+releases/
+demo-output/
+examples/migbench-100/
+*.zip
+*.private.json
+*.key
+.env

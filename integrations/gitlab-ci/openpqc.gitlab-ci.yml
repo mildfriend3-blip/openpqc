@@ -1,0 +1,17 @@
+openpqc_gate:
+  image: openpqc/openpqc:1.0.0
+  stage: test
+  variables:
+    OPENPQC_PROFILE: "nist-ir-8547"
+    OPENPQC_TARGET: "."
+  script:
+    - openpqc scan --target "$OPENPQC_TARGET" --out cbom.json
+    - openpqc policy --cbom cbom.json --profile "$OPENPQC_PROFILE" --out policy.json --sarif openpqc.sarif
+    - openpqc gate --policy policy.json --pr-plan migration-pr.md
+  artifacts:
+    when: always
+    paths:
+      - cbom.json
+      - policy.json
+      - openpqc.sarif
+      - migration-pr.md

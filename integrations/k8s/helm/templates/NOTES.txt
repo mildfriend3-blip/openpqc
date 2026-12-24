@@ -1,0 +1,9 @@
+OpenPQC ValidatingAdmissionWebhook deployed!
+Required profile: {{ .Values.requiredProfile }}
+Failure policy:   {{ .Values.failurePolicy }} (fail-closed recommended)
+
+Ensure secret '{{ .Values.tlsSecretName }}' exists with tls.crt and tls.key.
+Annotate Deployments/Ingresses with:
+  openpqc.dev/decision: "pass"
+  openpqc.dev/profile: "{{ .Values.requiredProfile }}"
+  openpqc.dev/evidence-verified: "true"

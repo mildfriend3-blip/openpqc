@@ -1,0 +1,43 @@
+{
+  "protocolVersion": "openpqc.adapter/v1",
+  "adapter": {
+    "name": "multi-cloud-kms-metadata",
+    "version": "1.0.0",
+    "capabilities": ["aws-kms", "gcp-kms", "azure-keyvault", "pkcs11-hsm"]
+  },
+  "findings": [
+    {
+      "id": "AWS-KMS-001",
+      "algorithm": "RSA_2048",
+      "family": "RSA",
+      "keySize": 2048,
+      "primitive": "pke",
+      "location": "aws://kms/us-east-1/alias/payments-wrapping",
+      "confidence": 1.0,
+      "quantumRisk": "high",
+      "remediation": "Track AWS KMS ML-KEM/ML-DSA roadmap; prioritize hybrid envelope protection."
+    },
+    {
+      "id": "GCP-KMS-001",
+      "algorithm": "EC_SIGN_P256_SHA256",
+      "family": "ECDSA",
+      "keySize": 256,
+      "primitive": "signature",
+      "location": "gcp://kms/projects/prod/cryptoKeys/release-signer",
+      "confidence": 1.0,
+      "quantumRisk": "high",
+      "remediation": "Migrate signing keys to ML-DSA-65 / SLH-DSA once supported in Cloud HSM."
+    },
+    {
+      "id": "AZURE-KV-001",
+      "algorithm": "RSA-HSM-3072",
+      "family": "RSA",
+      "keySize": 3072,
+      "primitive": "pke",
+      "location": "azure://keyvault/corp-hsm/keys/archive-kek",
+      "confidence": 1.0,
+      "quantumRisk": "high",
+      "remediation": "Plan hybrid KEM transition for long-retention archive KEKs."
+    }
+  ]
+}

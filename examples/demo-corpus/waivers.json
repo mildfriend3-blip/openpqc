@@ -1,0 +1,12 @@
+[
+  {
+    "id": "WAIVER-2026-001",
+    "ruleId": "NIST-002",
+    "algorithm": "RSA",
+    "location": "index.js",
+    "owner": "platform-team",
+    "justification": "Legacy partner integration scheduled for ML-KEM/hybrid upgrade in Q2.",
+    "expiresAt": "2027-06-30",
+    "approvedBy": "security-lead@example.org"
+  }
+]

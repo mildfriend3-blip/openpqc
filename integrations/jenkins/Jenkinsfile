@@ -1,0 +1,28 @@
+pipeline {
+  agent any
+  environment {
+    OPENPQC_PROFILE = 'nist-ir-8547'
+  }
+  stages {
+    stage('OpenPQC Scan') {
+      steps {
+        sh 'openpqc scan --target . --out cbom.json'
+      }
+    }
+    stage('OpenPQC Policy') {
+      steps {
+        sh 'openpqc policy --cbom cbom.json --profile ${OPENPQC_PROFILE} --out policy.json --sarif openpqc.sarif'
+      }
+    }
+    stage('OpenPQC Gate') {
+      steps {
+        sh 'openpqc gate --policy policy.json --pr-plan migration-pr.md'
+      }
+    }
+  }
+  post {
+    always {
+      archiveArtifacts artifacts: 'cbom.json,policy.json,openpqc.sarif,migration-pr.md', allowEmptyArchive: true
+    }
+  }
+}

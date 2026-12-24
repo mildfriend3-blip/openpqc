@@ -1,0 +1,6 @@
+apiVersion: v2
+name: openpqc-webhook
+description: OpenPQC Kubernetes ValidatingAdmissionWebhook (fail-closed PQC policy enforcement)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

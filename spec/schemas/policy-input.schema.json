@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openpqc.dev/schemas/policy-input.schema.json",
+  "title": "OpenPQC Policy Input",
+  "type": "object",
+  "required": ["schemaVersion", "profile", "cbom"],
+  "properties": {
+    "schemaVersion": { "type": "string" },
+    "profile": { "type": "string" },
+    "assetContext": {
+      "type": "object",
+      "properties": {
+        "criticality": { "enum": ["low", "medium", "high", "critical"] },
+        "exposure": { "enum": ["internal", "partner", "internet"] },
+        "dataSensitivity": { "enum": ["public", "internal", "confidential", "regulated", "classified"] },
+        "retentionYears": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cbom": { "type": "object" },
+    "probeReport": { "type": "object" },
+    "waivers": { "type": "array" }
+  }
+}

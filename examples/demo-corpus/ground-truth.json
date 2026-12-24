@@ -1,0 +1,19 @@
+{
+  "items": [
+    { "location": "app.go", "family": "MD5" },
+    { "location": "app.go", "family": "RSA" },
+    { "location": "app.go", "family": "ML-KEM" },
+    { "location": "crypto_util.py", "family": "SHA-1" },
+    { "location": "crypto_util.py", "family": "AES" },
+    { "location": "index.js", "family": "MD5" },
+    { "location": "index.js", "family": "RSA" },
+    { "location": "LegacyAuth.java", "family": "RSA" },
+    { "location": "legacy.c", "family": "SHA-1" },
+    { "location": "lib.rs", "family": "Ed25519" },
+    { "location": "lib.rs", "family": "ML-DSA" },
+    { "location": "nginx.conf", "family": "TLS" },
+    { "location": "nginx.conf", "family": "X25519MLKEM768" },
+    { "location": "sshd_config", "family": "SSH" },
+    { "location": "ingress.yaml", "family": "TLS" }
+  ]
+}

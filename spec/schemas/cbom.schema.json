@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openpqc.dev/schemas/cbom.schema.json",
+  "title": "OpenPQC CycloneDX 1.6 CBOM Extension",
+  "description": "CycloneDX 1.6 Cryptography Bill of Materials with OpenPQC metadata for discovery, ownership, confidence, and remediation hints.",
+  "type": "object",
+  "required": ["bomFormat", "specVersion", "version", "metadata", "components"],
+  "properties": {
+    "bomFormat": { "const": "CycloneDX" },
+    "specVersion": { "const": "1.6" },
+    "serialNumber": { "type": "string" },
+    "version": { "type": "integer", "minimum": 1 },
+    "metadata": {
+      "type": "object",
+      "required": ["timestamp", "tools"],
+      "properties": {
+        "timestamp": { "type": "string", "format": "date-time" },
+        "tools": { "type": "object" },
+        "properties": { "type": "array" }
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "bom-ref", "name"],
+        "properties": {
+          "type": { "enum": ["cryptographic-asset", "library", "application", "file", "data"] },
+          "bom-ref": { "type": "string" },
+          "name": { "type": "string" },
+          "cryptoProperties": { "type": "object" },
+          "evidence": { "type": "object" },
+          "properties": { "type": "array" }
+        }
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ref"],
+        "properties": {
+          "ref": { "type": "string" },
+          "dependsOn": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

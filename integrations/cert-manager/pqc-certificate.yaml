@@ -1,0 +1,24 @@
+# Reference cert-manager Certificate annotated for OpenPQC migration tracking
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: api-gateway-pqc-ready
+  namespace: production
+  annotations:
+    openpqc.dev/profile: "nist-ir-8547"
+    openpqc.dev/pqc-migration-target: "ML-DSA-65"
+    openpqc.dev/decision: "pass"
+    openpqc.dev/evidence-verified: "true"
+spec:
+  secretName: api-gateway-tls
+  duration: 720h
+  renewBefore: 168h
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
+  dnsNames:
+    - api.example.org
+  issuerRef:
+    name: pqc-transition-issuer
+    kind: ClusterIssuer

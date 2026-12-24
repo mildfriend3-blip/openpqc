@@ -1,0 +1,37 @@
+name: "OpenPQC Scan & Gate"
+description: "Scan source/config/certs for quantum-vulnerable cryptography, evaluate NIST IR 8547 / CNSA 2.0 / EU-UK policy, export SARIF 2.1.0, and enforce fail-closed gates."
+inputs:
+  target:
+    description: "Directory to scan"
+    required: false
+    default: "."
+  profile:
+    description: "Policy profile (nist-ir-8547, cnsa-2.0, eu-uk-pqc)"
+    required: false
+    default: "nist-ir-8547"
+  waivers:
+    description: "Optional path to waivers JSON"
+    required: false
+    default: ""
+  fail-on-warning:
+    description: "Treat warnings as policy violations"
+    required: false
+    default: "false"
+runs:
+  using: "composite"
+  steps:
+    - name: Run OpenPQC Scan -> Policy -> Gate
+      shell: bash
+      run: |
+        set -euo pipefail
+        openpqc scan --target "${{ inputs.target }}" --out cbom.json
+        WAIVER_ARG=""
+        if [ -n "${{ inputs.waivers }}" ]; then
+          WAIVER_ARG="--waivers ${{ inputs.waivers }}"
+        fi
+        openpqc policy --cbom cbom.json --profile "${{ inputs.profile }}" $WAIVER_ARG --out policy.json --sarif openpqc.sarif
+        GATE_FLAGS=""
+        if [ "${{ inputs.fail-on-warning }}" = "true" ]; then
+          GATE_FLAGS="--fail-on-warning"
+        fi
+        openpqc gate --policy policy.json $GATE_FLAGS --pr-plan migration-pr.md

@@ -1,0 +1,21 @@
+# OpenPQC CODEOWNERS (Squad Ownership Mapping)
+/spec/                  @openpqc/architecture-council
+/internal/scan/         @openpqc/squad-1-discovery
+/cmd/pqcscan/           @openpqc/squad-1-discovery
+/internal/probe/        @openpqc/squad-2-probe
+/cmd/pqcprobe/          @openpqc/squad-2-probe
+/internal/conform/      @openpqc/squad-3-conformance
+/cmd/pqcconform/        @openpqc/squad-3-conformance
+/internal/policy/       @openpqc/squad-4-policy
+/policies/              @openpqc/squad-4-policy
+/cmd/pqcpolicy/         @openpqc/squad-4-policy
+/internal/gate/         @openpqc/squad-5-gate
+/integrations/          @openpqc/squad-5-gate
+/cmd/pqcgate/           @openpqc/squad-5-gate
+/internal/evidence/     @openpqc/squad-6-evidence
+/cmd/pqcevidence/       @openpqc/squad-6-evidence
+/cmd/pqcverify/         @openpqc/squad-6-evidence
+/security/              @openpqc/squad-7-security
+/internal/bench/        @openpqc/squad-8-bench
+/cmd/pqcbench/          @openpqc/squad-8-bench
+/cmd/openpqc/           @openpqc/squad-9-product

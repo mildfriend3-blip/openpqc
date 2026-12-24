@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openpqc-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openpqc-webhook
+  namespace: openpqc-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: openpqc-webhook
+  template:
+    metadata:
+      labels:
+        app: openpqc-webhook
+    spec:
+      containers:
+        - name: webhook
+          image: openpqc/openpqc:1.0.0
+          args:
+            - "webhook"
+            - "--addr=:8443"
+            - "--profile=nist-ir-8547"
+            - "--tls-cert=/tls/tls.crt"
+            - "--tls-key=/tls/tls.key"
+          ports:
+            - containerPort: 8443
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: openpqc-webhook-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openpqc-webhook
+  namespace: openpqc-system
+spec:
+  selector:
+    app: openpqc-webhook
+  ports:
+    - port: 443
+      targetPort: 8443
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: openpqc-validating-webhook
+webhooks:
+  - name: validate.openpqc.dev
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    clientConfig:
+      service:
+        name: openpqc-webhook
+        namespace: openpqc-system
+        path: /validate
+    rules:
+      - apiGroups: ["apps", "networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "ingresses"]

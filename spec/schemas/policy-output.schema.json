@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openpqc.dev/schemas/policy-output.schema.json",
+  "title": "OpenPQC Policy Output",
+  "type": "object",
+  "required": ["schemaVersion", "policyVersion", "profile", "decision", "findings", "riskScore", "timestamp"],
+  "properties": {
+    "schemaVersion": { "type": "string" },
+    "policyVersion": { "type": "string" },
+    "policyHash": { "type": "string" },
+    "cbomHash": { "type": "string" },
+    "profile": { "type": "string" },
+    "decision": { "enum": ["pass", "fail", "waived"] },
+    "riskScore": { "type": "number", "minimum": 0, "maximum": 100 },
+    "findings": { "type": "array" },
+    "requiredActions": { "type": "array", "items": { "type": "string" } },
+    "migrationPlan": { "type": "array" },
+    "appliedWaivers": { "type": "array" },
+    "rejectedWaivers": { "type": "array" },
+    "timestamp": { "type": "string", "format": "date-time" }
+  }
+}
