@@ -340,33 +340,40 @@ func runEvidence(args []string) int {
 	policyPath := fs.String("policy", "", "policy output JSON path")
 	probePath := fs.String("probe", "", "optional probe report JSON path")
 	keyPath := fs.String("key", "", "Ed25519 private key JSON path")
+	signerBin := fs.String("signer", "", "optional external signer binary implementing openpqc.signer/v1 (KMS/HSM/OIDC)")
 	approvals := fs.String("approvals", "", "comma-separated approver identities")
 	tlog := fs.String("tlog", "", "optional append-only transparency log JSONL path")
 	out := fs.String("out", "evidence.dsse.json", "output DSSE envelope JSON path")
 	if err := fs.Parse(args); err != nil {
 		return contracts.ExitInvalidInput
 	}
-	if *cbomPath == "" || *policyPath == "" || *keyPath == "" {
-		fmt.Fprintln(os.Stderr, "error: --cbom, --policy, and --key are required")
+	if *cbomPath == "" || *policyPath == "" || (*keyPath == "" && *signerBin == "") {
+		fmt.Fprintln(os.Stderr, "error: --cbom, --policy, and either --key or --signer are required")
 		return contracts.ExitInvalidInput
 	}
-	var apps []string
-	if strings.TrimSpace(*approvals) != "" {
-		for _, a := range strings.Split(*approvals, ",") {
-			if a = strings.TrimSpace(a); a != "" {
-				apps = append(apps, a)
-			}
-		}
-	}
-	env, _, err := evidence.Sign(evidence.SignRequest{
+	req := evidence.SignRequest{
 		ArtifactName:   *artifact,
 		CBOMPath:       *cbomPath,
 		PolicyPath:     *policyPath,
 		ProbePath:      *probePath,
 		PrivateKeyPath: *keyPath,
-		Approvals:      apps,
+		Approvals:      splitCommaList(*approvals),
 		TLogPath:       *tlog,
-	})
+	}
+	var (
+		env contracts.DSSEEnvelope
+		err error
+	)
+	if *signerBin != "" {
+		signer, sErr := evidence.NewSubprocessSigner(*signerBin, 15*time.Second)
+		if sErr != nil {
+			fmt.Fprintln(os.Stderr, "signer init error:", sErr)
+			return contracts.ExitEvidenceFailure
+		}
+		env, _, err = evidence.SignWithSigner(req, signer)
+	} else {
+		env, _, err = evidence.Sign(req)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "evidence sign error:", err)
 		return contracts.ExitEvidenceFailure

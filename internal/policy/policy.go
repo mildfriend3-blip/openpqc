@@ -325,7 +325,19 @@ func OptionalOPAEval(regoPath string, input contracts.PolicyInput) (string, bool
 	_, _ = tmp.Write(enc)
 	_ = tmp.Close()
 
-	cmd := exec.Command(opaBin, "eval", "--format", "json", "-d", regoPath, "-i", tmp.Name(), "data.openpqc.decision")
+	query := "data.openpqc.nist.decision"
+	profLower := strings.ToLower(input.Profile + "|" + regoPath)
+	switch {
+	case strings.Contains(profLower, "cnsa"):
+		query = "data.openpqc.cnsa.decision"
+	case strings.Contains(profLower, "eu"):
+		query = "data.openpqc.euuk.decision"
+	}
+	if b, rErr := os.ReadFile(regoPath); rErr == nil && strings.Contains(string(b), "package openpqc\n") {
+		query = "data.openpqc.decision"
+	}
+
+	cmd := exec.Command(opaBin, "eval", "--format", "json", "-d", regoPath, "-i", tmp.Name(), query)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

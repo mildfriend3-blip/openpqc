@@ -26,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: webhook
-          image: openpqc/openpqc:1.0.0
+          image: openpqc/openpqc:1.1.0
           args:
             - "webhook"
             - "--addr=:8443"

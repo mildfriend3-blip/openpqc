@@ -1,4 +1,4 @@
-# OpenPQC — Open Post-Quantum Migration Infrastructure (v1.0.0)
+# OpenPQC — Open Post-Quantum Migration Infrastructure (v1.1.0)
 
 [![OpenPQC CI](https://github.com/mildfriend3-blip/openpqc/actions/workflows/openpqc.yml/badge.svg)](https://github.com/mildfriend3-blip/openpqc/actions/workflows/openpqc.yml)
 [![Go 1.27](https://img.shields.io/badge/Go-1.27_stdlib_only-00ADD8?logo=go&logoColor=white)](https://go.dev/)
@@ -52,14 +52,14 @@ Every component compiles into a single static binary so teams can adopt one capa
 | Binary / Subcommand | Responsibility |
 |---|---|
 | `openpqc` | Unified CLI (`scan`, `probe`, `policy`, `gate`, `portfolio`, `keygen`, `evidence`, `verify`, `conform`, `bench`, `gen-corpus`, `bench-report`, `audit-report`, `cbom-diff`, `policy-diff`, `tlog-root`, `dashboard`, `verify-bundle`, `webhook`) |
-| `pqcscan` | Parallel source (Go, Java/Kotlin, Python, JS/TS, C/C++, Rust), config (Nginx, OpenSSL, SSH, K8s, Cloud), package manifest, X.509 cert, optional binary symbol, and `openpqc.adapter/v1` scanner -> CycloneDX 1.6 CBOM |
+| `pqcscan` | Parallel Go AST (`go/ast`) + source (Java/Kotlin, Python, JS/TS, C/C++, Rust), config (Nginx, OpenSSL, SSH, K8s, Cloud/Terraform), package manifest, X.509 cert, optional binary symbol, and `openpqc.adapter/v1` scanner -> CycloneDX 1.6 CBOM (`--workers`, `--rules`, `.openpqcignore`, inline comment stripping) |
 | `pqcprobe` | Concurrent live TLS 1.3 hybrid (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) + classical downgrade check, raw SSH-2.0 `KEXINIT` parser, UDP IKEv2 probe, `--targets-file`, `--allowlist`, drift diff |
 | `pqcpolicy` | NIST IR 8547, CNSA 2.0, EU/UK PQC, and custom policy engine, smooth diminishing-returns risk scoring (`--criticality`, `--exposure`, `--data-sensitivity`, `--retention-years`), waiver expiry audit, SARIF 2.1.0, optional `opa eval` cross-check |
 | `pqcgate` | Fail-closed CI gate (exit codes `0–5`), approval-gated migration PR proposal (`--pr-plan`), hardened Kubernetes `ValidatingAdmissionWebhook` (`webhook`, supports optional live `--trust-root` DSSE verification) |
-| `pqcevidence` | Ed25519 DSSE v1 + in-toto v1 (`migration-evidence/v1`) signer (`SignWithSigner`), evidence graph, append-only hash-chained `tlog.jsonl` + SHA-256 Merkle root |
+| `pqcevidence` | Ed25519 DSSE v1 + in-toto v1 (`migration-evidence/v1`) signer (`SignWithSigner` + external `openpqc.signer/v1` `--signer` for KMS/HSM/OIDC), evidence graph, append-only hash-chained `tlog.jsonl` + SHA-256 Merkle root |
 | `pqcverify` | **Isolated offline verifier** (imports strictly `contracts` + `evidence`; accepts single file, CSV, or directory of rotated trust roots) |
 | `pqcconform` | 21-test FIPS 203 ML-KEM-768/1024, deterministic seed KATs, 50-trial bit-flip implicit rejection, TLS 1.3 / SSH hybrid & downgrade, and DSSE/waiver negative tests + HTML matrix |
-| `pqcbench` | `PQC-MigBench` evaluator & 100-repo synthetic multi-language corpus (`F1 = 1.000` on generated corpus with comment decoys) + `PAPER_DRAFT.md` |
+| `pqcbench` | `PQC-MigBench` evaluator & 100-repo synthetic + real-world adversarial multi-language corpus (`examples/realworld-bench`) + `PAPER_DRAFT.md` |
 | `sample-adapter` | Reference external stdin/stdout JSON plugin (`openpqc.adapter/v1`) for cloud KMS / HSM metadata ingestion |
 
 ---
@@ -91,7 +91,7 @@ go test -v ./...
 
 # 4. Build & verify offline air-gap bundle
 .\scripts\make-airgap-bundle.ps1
-.\bin\openpqc.exe verify-bundle --bundle .\openpqc-airgap-bundle-v1.0.0.zip
+.\bin\openpqc.exe verify-bundle --bundle .\openpqc-airgap-bundle-v1.1.0.zip
 ```
 
 ---

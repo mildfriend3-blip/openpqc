@@ -10,7 +10,7 @@ try {
     )
     $outBase = Join-Path $root "releases"
     foreach ($t in $targets) {
-        $dir = Join-Path $outBase "openpqc-1.0.0-$($t.OS)-$($t.Arch)"
+        $dir = Join-Path $outBase "openpqc-1.1.0-$($t.OS)-$($t.Arch)"
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $env:GOOS = $t.OS
         $env:GOARCH = $t.Arch

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${OPENPQC_VERSION:-1.0.0}"
+VERSION="${OPENPQC_VERSION:-1.1.0}"
 OUT_BASE="${ROOT}/releases"
 cd "$ROOT"
 

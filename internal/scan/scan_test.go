@@ -49,3 +49,41 @@ func TestParallelScanDeterminismIgnoreAndCustomRules(t *testing.T) {
 		t.Fatalf("invalid CBOM: %v", errs)
 	}
 }
+
+func TestGoASTPrecisionMultilineInlineCommentsAndSuppression(t *testing.T) {
+	dir := t.TempDir()
+	// 1. Go file with multiline rsa.GenerateKey(..., 1024), regex string decoys, and openpqc:ignore suppression.
+	goSrc := `package asttest
+import (
+	"crypto/md5" // openpqc:ignore
+	"regexp"
+)
+var rx = regexp.MustCompile("sha1.New|EVP_md5|rsa.GenerateKey\\(nil, 1024\\)")
+func run(r any) {
+	_ = rsa.GenerateKey(
+		r,
+		1024,
+	)
+	_ = md5.Sum(nil) // openpqc:ignore
+}
+`
+	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte(goSrc), 0o644)
+
+	// 2. Python + JS files with trailing inline comments that must NOT produce false positives.
+	_ = os.WriteFile(filepath.Join(dir, "app.py"), []byte("MODE = 'AES-256-GCM' # replaced hashlib.md5\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "app.js"), []byte("const alg = 'AES-256-GCM'; // migrated from md5.Sum\n"), 0o644)
+
+	cbom, err := scan.Scan(scan.Options{RootDir: dir, NoIgnore: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Expected: RSA-1024 from main.go, AES-256 from app.py, AES-256 from app.js = 3 findings (0 MD5/SHA-1 regex/comment FPs!)
+	if len(cbom.Components) != 3 {
+		t.Fatalf("expected 3 exact AST/inline-stripped findings, got %d: %+v", len(cbom.Components), cbom.Components)
+	}
+	if contracts.GetProperty(cbom.Components[0].Properties, "openpqc:ruleId") != "CR-AES-256" ||
+		contracts.GetProperty(cbom.Components[1].Properties, "openpqc:ruleId") != "CR-AES-256" ||
+		contracts.GetProperty(cbom.Components[2].Properties, "openpqc:ruleId") != "CR-RSA-1024" {
+		t.Fatalf("unexpected findings: %+v", cbom.Components)
+	}
+}

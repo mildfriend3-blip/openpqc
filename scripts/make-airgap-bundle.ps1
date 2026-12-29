@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $stage = Join-Path $root "airgap-bundle"
-$zip = Join-Path $root "openpqc-airgap-bundle-v1.0.0.zip"
+$zip = Join-Path $root "openpqc-airgap-bundle-v1.1.0.zip"
 
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 if (Test-Path $zip) { Remove-Item -Force $zip }

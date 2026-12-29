@@ -9,6 +9,7 @@ $verify = Join-Path $root "bin\pqcverify.exe"
 $adapter = Join-Path $root "bin\sample-adapter.exe"
 $corpus = Join-Path $root "examples\demo-corpus"
 $corpus100 = Join-Path $root "examples\migbench-100"
+$corpusReal = Join-Path $root "examples\realworld-bench"
 
 Write-Host "`n=== 1. Generate offline Ed25519 signing key & trust root ==="
 & $bin keygen --out-dir "$out\keys" --name "demo"
@@ -36,16 +37,17 @@ Write-Host "`n=== 7. Export auditor HTML report & Mermaid evidence graph ==="
 Write-Host "`n=== 8. Run 21-test PQC Conformance & Interop Lab (+ HTML matrix) ==="
 & $bin conform --out "$out\conformance.json" --html "$out\conformance.html"
 
-Write-Host "`n=== 9. Generate & benchmark 100-repo PQC-MigBench corpus (+ HTML & paper draft) ==="
+Write-Host "`n=== 9. Benchmark 100-repo corpus + realworld-bench (+ HTML & paper draft) ==="
 & $bin gen-corpus --out $corpus100 --count 100
 & $bin bench --corpus $corpus100 --truth "$corpus100\ground-truth.json" --out "$out\bench.json"
 & $bin bench-report --in "$out\bench.json" --html "$out\bench-report.html" --paper "$out\PAPER_DRAFT.md"
+& $bin bench --corpus $corpusReal --truth "$corpusReal\ground-truth.json" --out "$out\bench-realworld.json"
 & $bin tlog-root --tlog "$out\tlog.jsonl"
 
 Write-Host "`n=== 10. Dogfood OpenPQC on itself & aggregate multi-service fleet portfolio ==="
 & $bin scan --target $root --out "$out\openpqc-self-cbom.json"
 & $bin policy --cbom "$out\openpqc-self-cbom.json" --profile nist-ir-8547 --out "$polDir\openpqc-self-policy.json"
-& $bin evidence --artifact openpqc-v1.0.0 --cbom "$out\openpqc-self-cbom.json" --policy "$polDir\openpqc-self-policy.json" --key "$out\keys\demo.private.json" --tlog "$out\tlog.jsonl" --out "$out\openpqc-self.dsse.json"
+& $bin evidence --artifact openpqc-v1.1.0 --cbom "$out\openpqc-self-cbom.json" --policy "$polDir\openpqc-self-policy.json" --key "$out\keys\demo.private.json" --tlog "$out\tlog.jsonl" --out "$out\openpqc-self.dsse.json"
 & $verify --envelope "$out\openpqc-self.dsse.json" --trust-root "$out\keys" --cbom "$out\openpqc-self-cbom.json" --policy "$polDir\openpqc-self-policy.json" --tlog "$out\tlog.jsonl"
 & $bin portfolio --dir "$polDir" --out "$out\portfolio.json" --html "$out\portfolio.html"
 

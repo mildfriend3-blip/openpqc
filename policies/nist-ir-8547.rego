@@ -1,4 +1,4 @@
-package openpqc
+package openpqc.nist
 
 import rego.v1
 

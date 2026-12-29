@@ -25,7 +25,7 @@ demo: build
 
 bundle: build
 	./scripts/make-airgap-bundle.sh
-	./$(BIN_DIR)/openpqc verify-bundle --bundle openpqc-airgap-bundle-v1.0.0.zip
+	./$(BIN_DIR)/openpqc verify-bundle --bundle openpqc-airgap-bundle-v1.1.0.zip
 
 cross-build:
 	./scripts/cross-build.sh

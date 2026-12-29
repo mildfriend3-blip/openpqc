@@ -1,0 +1,19 @@
+{
+  "items": [
+    { "location": "service/crypto.go", "family": "RSA" },
+    { "location": "service/crypto.go", "family": "TLS" },
+    { "location": "service/crypto.go", "family": "X25519MLKEM768" },
+    { "location": "service/gateway.py", "family": "MD5" },
+    { "location": "service/gateway.py", "family": "AES" },
+    { "location": "web/token.ts", "family": "SHA-1" },
+    { "location": "web/token.ts", "family": "AES" },
+    { "location": "infra/nginx.conf", "family": "TLS" },
+    { "location": "infra/nginx.conf", "family": "X25519MLKEM768" },
+    { "location": "infra/sshd_config", "family": "SSH" },
+    { "location": "infra/aws.tf", "family": "TLS" },
+    { "location": "rust/Cargo.toml", "family": "ML-KEM" },
+    { "location": "rust/Cargo.toml", "family": "ECDH" },
+    { "location": "rust/src/lib.rs", "family": "ML-DSA" },
+    { "location": "java/pom.xml", "family": "CryptoLib" }
+  ]
+}

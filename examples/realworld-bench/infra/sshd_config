@@ -1,0 +1,2 @@
+# Hardening baseline pending PQC SSH rollout
+KexAlgorithms curve25519-sha256

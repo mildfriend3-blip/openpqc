@@ -7,7 +7,7 @@ OpenPQC uses **DSSE v1** with `payloadType: "application/vnd.in-toto+json"` and 
 PAE(type, body) = "DSSEv1 " + len(type) + " " + type + " " + len(body) + " " + body
 ```
 
-Signing algorithm: **Ed25519** (offline key mode, pluggable `Signer` interface for future KMS/HSM/Sigstore keyless providers).
+Signing algorithm: **Ed25519** (offline key mode, built-in `Signer` interface, and `openpqc.signer/v1` subprocess plugin protocol for KMS / HSM / OIDC keyless providers).
 
 ## in-toto Statement v1
 - `_type`: `"https://in-toto.io/Statement/v1"`

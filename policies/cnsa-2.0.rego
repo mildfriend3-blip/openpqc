@@ -1,4 +1,4 @@
-package openpqc
+package openpqc.cnsa
 
 import rego.v1
 
@@ -18,6 +18,17 @@ blocking_findings contains f if {
 	some p in c.properties
 	p.name == "openpqc:quantumRisk"
 	p.value == "high"
+	f := c.name
+}
+
+blocking_findings contains f if {
+	some c in input.cbom.components
+	some fam in c.properties
+	fam.name == "openpqc:family"
+	fam.value == "AES"
+	some r in c.properties
+	r.name == "openpqc:quantumRisk"
+	r.value == "medium"
 	f := c.name
 }
 

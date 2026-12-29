@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g., v1.0.0)"
+        description: "Release tag (e.g., v1.1.0)"
         required: true
-        default: "v1.0.0"
+        default: "v1.1.0"
 
 permissions:
   contents: write
@@ -30,16 +30,17 @@ jobs:
         run: |
           RAW_TAG="${GITHUB_REF_NAME}"
           if [ -n "${{ inputs.tag }}" ]; then RAW_TAG="${{ inputs.tag }}"; fi
-          VERSION="${RAW_TAG#v}"
-          export OPENPQC_VERSION="$VERSION"
+          OPENPQC_VERSION="${RAW_TAG#v}"
+          if [ -z "$OPENPQC_VERSION" ]; then OPENPQC_VERSION="1.1.0"; fi
+          export OPENPQC_VERSION
           chmod +x ./scripts/*.sh
           ./scripts/build-all.sh
           ./scripts/cross-build.sh
           ./scripts/make-airgap-bundle.sh
-          ./bin/openpqc verify-bundle --bundle "openpqc-airgap-bundle-v${VERSION}.zip"
+          ./bin/openpqc verify-bundle --bundle "openpqc-airgap-bundle-v${OPENPQC_VERSION}.zip"
           mkdir -p dist
-          cp "openpqc-airgap-bundle-v${VERSION}.zip" dist/
-          for dir in releases/openpqc-${VERSION}-*; do
+          cp "openpqc-airgap-bundle-v${OPENPQC_VERSION}.zip" dist/
+          for dir in releases/openpqc-${OPENPQC_VERSION}-*; do
             name="$(basename "$dir")"
             if [[ "$name" == *windows* ]]; then
               (cd releases && python3 -c "import os, zipfile; z=zipfile.ZipFile('../dist/${name}.zip','w',zipfile.ZIP_DEFLATED); [z.write(os.path.join('${name}',f)) for f in sorted(os.listdir('${name}'))]")

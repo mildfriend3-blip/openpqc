@@ -70,6 +70,7 @@ type rule struct {
 	Remediation string
 	Languages   map[string]bool // empty = all source/config
 	Pattern     *regexp.Regexp
+	Custom      bool
 }
 
 type codeOwnerRule struct {
@@ -507,33 +508,37 @@ func scanTextFile(path, rel, lang string, owners []codeOwnerRule, activeRules []
 	if err != nil || fi.Size() > 2*1024*1024 {
 		return nil, 0
 	}
-	f, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, 0
 	}
-	defer f.Close()
-
 	// Peek header to avoid reading PEM private keys disguised with non-key extension.
-	head := make([]byte, 128)
-	n, _ := f.Read(head)
-	if bytes.Contains(head[:n], []byte("PRIVATE KEY-----")) {
+	if checkPrivateHeader(raw) {
 		return nil, 1
 	}
-	if _, err := f.Seek(0, 0); err != nil {
-		return nil, 0
+
+	// For Go files, prefer real AST parsing (go/parser + go/ast) to prevent false positives inside
+	// comments, regex pattern definitions, HTML templates, and multi-line strings.
+	if lang == "go" {
+		if astComps, parsed := scanGoAST(path, rel, raw, owners, activeRules); parsed {
+			return astComps, 0
+		}
 	}
 
 	var out []contracts.CBOMComponent
 	owner := matchOwner(rel, owners)
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	lineNo := 0
 	inBlockComment := false
 	inPyDocstring := false
 	for scanner.Scan() {
 		lineNo++
-		line := scanner.Text()
-		trimmed := strings.TrimSpace(line)
+		origLine := scanner.Text()
+		if strings.Contains(origLine, "openpqc:ignore") {
+			continue
+		}
+		trimmed := strings.TrimSpace(origLine)
 		if trimmed == "" {
 			continue
 		}
@@ -560,7 +565,14 @@ func scanTextFile(path, rel, lang string, owners []codeOwnerRule, activeRules []
 			continue
 		}
 		// Skip pure single-line comments to reduce false positives.
-		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "*") {
+		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") || (strings.HasPrefix(trimmed, "#") && lang != "c") {
+			continue
+		}
+
+		// Strip inline trailing comments outside string literals before rule matching.
+		line := stripInlineComment(origLine, lang)
+		trimmed = strings.TrimSpace(line)
+		if trimmed == "" {
 			continue
 		}
 
@@ -973,7 +985,48 @@ func loadCustomRules(path string) ([]rule, error) {
 			Remediation: s.Remediation,
 			Languages:   langs,
 			Pattern:     re,
+			Custom:      true,
 		})
 	}
 	return out, nil
+}
+
+// stripInlineComment removes trailing `// ...`, `/* ... */`, and (for python/config) `# ...` comments outside quotes.
+func stripInlineComment(line, lang string) string {
+	var quote byte
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' || c == '`' {
+			quote = c
+			continue
+		}
+		if i+1 < len(line) && line[i] == '/' && line[i+1] == '/' {
+			return line[:i]
+		}
+		if i+1 < len(line) && line[i] == '/' && line[i+1] == '*' {
+			if end := strings.Index(line[i+2:], "*/"); end >= 0 {
+				return line[:i] + " " + line[i+2+end+2:]
+			}
+			return line[:i]
+		}
+		if c == '#' && (lang == "python" || lang == "config") {
+			return line[:i]
+		}
+	}
+	return line
 }

@@ -7,7 +7,7 @@
 - Custom JSON policy profiles via `--custom-policy`.
 
 ## Risk Scoring Formula
-`riskScore = min(100, Σ(basePoints × criticalityMult × exposureMult × sensitivityMult × retentionMult))`
+`riskScore = round1(100 * S / (S + 100))` where `S = Σ(basePoints × criticalityMult × exposureMult × sensitivityMult × retentionMult)` (diminishing-returns curve in `[0, 100)` so progress on large monorepos produces measurable deltas)
 - Criticality: `low=0.7`, `medium=1.0`, `high=1.2`, `critical=1.4`
 - Exposure: `internal=1.0`, `partner=1.1`, `internet=1.3`
 - Data sensitivity: `public=0.8`, `internal=1.0`, `confidential=1.15`, `regulated=1.3`, `classified=1.5`

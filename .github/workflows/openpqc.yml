@@ -23,7 +23,7 @@ jobs:
           go-version-file: go.mod
       - name: Verify Go vet
         run: go vet ./...
-      - name: Run unit, security & formal property tests
+      - name: Run unit, AST, subprocess signer, security & formal property tests
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Linux" ]; then
@@ -50,27 +50,68 @@ jobs:
             ./scripts/build-all.sh
           fi
 
-  e2e-conformance-bench-airgap:
-    name: E2E Pipeline, Conformance, PQC-MigBench & Air-Gap Bundle
-    needs: test-and-build
+  opa-and-helm-policy-checks:
+    name: OPA Rego v1 Tests & Kubernetes Helm Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+      - name: Check & run Rego v1 policy test suite
+        run: |
+          opa check policies/
+          opa test policies/ -v
+      - uses: azure/setup-helm@v4
+      - name: Lint & render OpenPQC Kubernetes Helm chart
+        run: |
+          helm lint integrations/k8s/helm
+          helm template openpqc-test integrations/k8s/helm >/dev/null
+
+  e2e-conformance-bench-webhook:
+    name: E2E, Real-World + 100-Repo Bench, Live Webhook & Air-Gap Bundle
+    needs: [test-and-build, opa-and-helm-policy-checks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build all binaries & run E2E demo + 100-repo benchmark
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+      - name: Build all binaries & run E2E demo + benchmarks
         run: |
           chmod +x ./scripts/*.sh
           ./scripts/build-all.sh
           ./scripts/demo-e2e.sh
-      - name: Enforce PQC-MigBench quality thresholds
+      - name: Cross-check policy against live OPA eval (--rego)
         run: |
-          python3 -c "import json; m=json.load(open('demo-output/bench.json'))['metrics']; print(m); assert m['f1'] >= 0.99 and m['recall'] == 1.0 and m['downgradeDetected'] and m['tamperRejectedCount'] == m['tamperTotalCount'], 'benchmark threshold failed'"
+          ./bin/openpqc policy --cbom demo-output/cbom.json --profile nist-ir-8547 --rego policies/nist-ir-8547.rego --out demo-output/policy-opa.json
+      - name: Enforce PQC-MigBench 100-repo & realworld-bench quality thresholds
+        run: |
+          python3 -c "import json; m=json.load(open('demo-output/bench.json'))['metrics']; print('migbench-100:', m); assert m['f1'] >= 0.99 and m['recall'] == 1.0 and m['downgradeDetected'] and m['tamperRejectedCount'] == m['tamperTotalCount'], 'migbench-100 threshold failed'"
+          python3 -c "import json; m=json.load(open('demo-output/bench-realworld.json'))['metrics']; print('realworld-bench:', m); assert m['f1'] >= 0.98 and m['recall'] == 1.0 and m['precision'] >= 0.95, 'realworld-bench threshold failed'"
+      - name: Live HTTPS Kubernetes ValidatingAdmissionWebhook E2E test
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout tls.key -out tls.crt -days 1 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" 2>/dev/null
+          ./bin/openpqc webhook --addr 127.0.0.1:18443 --profile nist-ir-8547 --trust-root demo-output/keys/ --tls-cert tls.crt --tls-key tls.key &
+          PID=$!
+          trap 'kill $PID 2>/dev/null || true' EXIT
+          sleep 1
+          curl -skf https://127.0.0.1:18443/healthz
+          DENY=$(curl -sk -X POST https://127.0.0.1:18443/validate -d '{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":"ci-1","object":{"metadata":{"name":"unsigned"}}}}')
+          python3 -c "import json; r=json.loads('''$DENY'''); assert r['response']['uid']=='ci-1' and r['response']['allowed'] is False, r"
+          printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"timestamp":"2026-12-29T00:00:00Z"},"components":[]}' > pass-cbom.json
+          ./bin/openpqc policy --cbom pass-cbom.json --profile nist-ir-8547 --out pass-policy.json
+          ./bin/openpqc evidence --artifact clean-svc --cbom pass-cbom.json --policy pass-policy.json --key demo-output/keys/demo.private.json --out pass.dsse.json
+          ENV_B64=$(base64 -w0 < pass.dsse.json)
+          ALLOW=$(curl -sk -X POST https://127.0.0.1:18443/validate -d "{\"apiVersion\":\"admission.k8s.io/v1\",\"kind\":\"AdmissionReview\",\"request\":{\"uid\":\"ci-2\",\"object\":{\"metadata\":{\"annotations\":{\"openpqc.dev/envelope\":\"$ENV_B64\"}}}}}")
+          python3 -c "import json; r=json.loads('''$ALLOW'''); assert r['response']['uid']=='ci-2' and r['response']['allowed'] is True, r"
       - name: Build & verify offline air-gap bundle checksums
         run: |
           ./scripts/make-airgap-bundle.sh
-          ./bin/openpqc verify-bundle --bundle openpqc-airgap-bundle-v1.0.0.zip
+          ./bin/openpqc verify-bundle --bundle openpqc-airgap-bundle-v1.1.0.zip
       - name: Upload reports & SARIF artifacts
         uses: actions/upload-artifact@v4
         with:

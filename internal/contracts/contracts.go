@@ -12,8 +12,9 @@ import (
 
 const (
 	SchemaVersion      = "1.0.0"
-	ToolVersion        = "1.0.0"
+	ToolVersion        = "1.1.0"
 	AdapterProtocolV1  = "openpqc.adapter/v1"
+	SignerProtocolV1   = "openpqc.signer/v1"
 	PredicateTypeV1    = "https://openpqc.dev/attestation/migration-evidence/v1"
 	DSSEPayloadType    = "application/vnd.in-toto+json"
 	InTotoStatementV1  = "https://in-toto.io/Statement/v1"
@@ -375,6 +376,27 @@ type TrustRoot struct {
 	PublicKeyB64  string `json:"publicKey"` // base64 raw 32-byte ed25519 pubkey
 	CreatedAt     string `json:"createdAt"`
 	Description   string `json:"description,omitempty"`
+}
+
+// External signer protocol types (openpqc.signer/v1) for KMS / HSM / keyless providers.
+type SignerCapabilities struct {
+	ProtocolVersion string   `json:"protocolVersion"`
+	Name            string   `json:"name"`
+	Version         string   `json:"version"`
+	KeyID           string   `json:"keyid"`
+	Algorithm       string   `json:"algorithm"`
+	Capabilities    []string `json:"capabilities,omitempty"`
+}
+
+type SignerSignRequest struct {
+	ProtocolVersion string `json:"protocolVersion"`
+	KeyID           string `json:"keyid"`
+	PAEBase64       string `json:"paeBase64"`
+}
+
+type SignerSignResponse struct {
+	KeyID     string `json:"keyid"`
+	SigBase64 string `json:"sigBase64"`
 }
 
 type TLogEntry struct {

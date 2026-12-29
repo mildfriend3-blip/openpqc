@@ -4,6 +4,16 @@ All notable changes to **OpenPQC** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and OpenPQC follows [Semantic Versioning](https://semver.org/) per `SPEC-001`.
 
+## [1.1.0] - 2026-12-29
+
+### Added
+- **Go AST Precision Scanner (`internal/scan/go_ast.go`):** Zero-dependency `go/parser` + `go/ast` analysis for `.go` files eliminates false positives inside regex definitions (`regexp.MustCompile`), documentation strings, and comments while accurately capturing multi-line `rsa.GenerateKey(..., 1024)` calls, aliased imports, and `tls.Config` constants.
+- **Inline Comment Stripping & Suppression Annotations (`internal/scan/scan.go`):** Quote-aware trailing/inline comment stripping (`//`, `/* ... */`, and `#` for Python/config) plus `// openpqc:ignore` suppression support across source and Go AST scans.
+- **Real-World Adversarial Benchmark (`examples/realworld-bench/`):** Multi-language benchmark corpus with regex decoys, inline comment decoys, Terraform AWS TLS policy, OpenSSH `sshd_config`, Nginx hybrid PQC, Rust `Cargo.toml`, Java `pom.xml`, Python docstrings, and multi-line Go calls.
+- **External Signer Plugin Protocol (`openpqc.signer/v1`):** `SubprocessSigner` in `internal/evidence/signer_plugin.go` and `--signer` flag on `openpqc evidence` and `pqcevidence` for KMS, PKCS#11 HSM, and OIDC keyless signing without SDK bloat.
+- **OPA/Rego Namespacing & Tests (`policies/openpqc_test.rego`):** Split Rego policies cleanly into `openpqc.nist`, `openpqc.cnsa`, and `openpqc.euuk` packages with Rego v1 unit tests and profile-aware `OptionalOPAEval` queries.
+- **Hardened CI Gates (`.github/workflows/openpqc.yml`):** Live `opa check` / `opa test`, `openpqc policy --rego` cross-check, `helm lint` + `helm template`, real-world + 100-repo `PQC-MigBench` thresholds, and live TLS `openpqc webhook --trust-root` AdmissionReview E2E verification.
+
 ## [1.0.0] - 2026-12-29
 
 ### Added

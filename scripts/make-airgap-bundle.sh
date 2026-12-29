@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${OPENPQC_VERSION:-1.0.0}"
+VERSION="${OPENPQC_VERSION:-1.1.0}"
 STAGE="${ROOT}/airgap-bundle"
 ZIP="${ROOT}/openpqc-airgap-bundle-v${VERSION}.zip"
 

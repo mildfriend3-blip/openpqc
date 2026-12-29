@@ -1,0 +1,7 @@
+[package]
+name = "pqc-worker"
+version = "0.1.0"
+
+[dependencies]
+pqcrypto-mlkem = "0.1.0"
+ring = "0.17.8"

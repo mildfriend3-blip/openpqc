@@ -1,4 +1,4 @@
-package openpqc
+package openpqc.euuk
 
 import rego.v1
 
