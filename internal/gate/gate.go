@@ -1,12 +1,14 @@
 package gate
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/openpqc/openpqc/internal/contracts"
+	"github.com/openpqc/openpqc/internal/evidence"
 )
 
 type GateResult struct {
@@ -128,12 +130,19 @@ type admissionStatus struct {
 }
 
 func NewWebhookMux(requiredProfile string) *http.ServeMux {
+	return NewWebhookMuxWithTrustRoots(requiredProfile, nil)
+}
+
+// NewWebhookMuxWithTrustRoots creates a hardened Kubernetes ValidatingAdmissionWebhook mux.
+// When trustRootPaths is non-empty, admission also verifies a base64 DSSE envelope in annotation `openpqc.dev/envelope`.
+func NewWebhookMuxWithTrustRoots(requiredProfile string, trustRootPaths []string) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("/validate", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		var rev admissionReview
 		if err := json.NewDecoder(r.Body).Decode(&rev); err != nil || rev.Request == nil {
 			http.Error(w, "invalid AdmissionReview", http.StatusBadRequest)
@@ -150,6 +159,36 @@ func NewWebhookMux(requiredProfile string) *http.ServeMux {
 		allowed := true
 		msg := "OpenPQC admission passed"
 		switch {
+		case len(trustRootPaths) > 0:
+			envB64 := ann["openpqc.dev/envelope"]
+			if envB64 == "" {
+				allowed = false
+				msg = "OpenPQC fail-closed: trust-root verification enabled but annotation openpqc.dev/envelope is missing"
+				break
+			}
+			envJSON, decErr := base64.StdEncoding.DecodeString(envB64)
+			if decErr != nil {
+				allowed = false
+				msg = "OpenPQC denied: invalid base64 in annotation openpqc.dev/envelope"
+				break
+			}
+			vr, stmt := evidence.VerifyRawEnvelopeWithTrustRoots(envJSON, trustRootPaths)
+			if !vr.Valid {
+				allowed = false
+				msg = "OpenPQC denied: DSSE verification failed: " + strings.Join(vr.Errors, "; ")
+				break
+			}
+			if stmt.Predicate.Decision == "fail" {
+				allowed = false
+				msg = fmt.Sprintf("OpenPQC denied: attested decision is fail (profile=%s)", stmt.Predicate.PolicyProfile)
+				break
+			}
+			if requiredProfile != "" && !strings.EqualFold(stmt.Predicate.PolicyProfile, requiredProfile) {
+				allowed = false
+				msg = fmt.Sprintf("OpenPQC denied: attested profile %q does not match required %q", stmt.Predicate.PolicyProfile, requiredProfile)
+				break
+			}
+			msg = fmt.Sprintf("OpenPQC admission verified (keyid=%s profile=%s decision=%s)", vr.KeyID, vr.Profile, vr.Decision)
 		case ann["openpqc.dev/decision"] == "":
 			allowed = false
 			msg = "OpenPQC fail-closed: missing annotation openpqc.dev/decision (attach verified attestation)"

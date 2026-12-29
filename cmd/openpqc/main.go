@@ -60,6 +60,8 @@ func main() {
 		os.Exit(runCBOMDiff(args))
 	case "policy-diff":
 		os.Exit(runPolicyDiff(args))
+	case "portfolio":
+		os.Exit(runPortfolio(args))
 	case "tlog-root":
 		os.Exit(runTLogRoot(args))
 	case "bench-report":
@@ -94,6 +96,7 @@ Commands:
   audit-report   Export air-gapped auditor HTML report & Mermaid evidence graph
   cbom-diff      Compare baseline vs current CycloneDX 1.6 CBOM
   policy-diff    Compare baseline vs current policy output (+ PR comment markdown)
+  portfolio      Aggregate policy outputs across multiple services/repos (fleet posture)
   tlog-root      Compute SHA-256 Merkle root over append-only transparency log
   bench-report   Export PQC-MigBench HTML report & reproducible PAPER_DRAFT.md
   dashboard      Generate static dashboard.html or serve live OpenPQC Command Center
@@ -108,21 +111,21 @@ func runScan(args []string) int {
 	out := fs.String("out", "cbom.json", "output CycloneDX CBOM path")
 	adapters := fs.String("adapters", "", "comma-separated external adapter binaries (openpqc.adapter/v1)")
 	binaries := fs.Bool("binaries", false, "enable best-effort binary symbol inspection")
+	exclude := fs.String("exclude", "", "comma-separated file/dir names or globs to exclude")
+	rulesPath := fs.String("rules", "", "optional custom regex rules JSON file")
+	workers := fs.Int("workers", 0, "parallel scanner workers (0 = auto)")
+	noIgnore := fs.Bool("no-ignore", false, "ignore .openpqcignore rules")
 	if err := fs.Parse(args); err != nil {
 		return contracts.ExitInvalidInput
 	}
-	var adapterList []string
-	if strings.TrimSpace(*adapters) != "" {
-		for _, a := range strings.Split(*adapters, ",") {
-			if a = strings.TrimSpace(a); a != "" {
-				adapterList = append(adapterList, a)
-			}
-		}
-	}
 	cbom, err := scan.Scan(scan.Options{
 		RootDir:      *target,
-		Adapters:     adapterList,
+		Adapters:     splitCommaList(*adapters),
 		ScanBinaries: *binaries,
+		ExcludeNames: splitCommaList(*exclude),
+		RulesPath:    *rulesPath,
+		Workers:      *workers,
+		NoIgnore:     *noIgnore,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "scan error:", err)
@@ -139,7 +142,10 @@ func runScan(args []string) int {
 func runProbe(args []string) int {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	targets := fs.String("targets", "", "comma-separated host:port targets")
-	proto := fs.String("protocol", "auto", "protocol: auto, tls, ssh")
+	targetsFile := fs.String("targets-file", "", "file of newline-separated host:port targets")
+	proto := fs.String("protocol", "auto", "protocol: auto, tls, ssh, ikev2")
+	allowlist := fs.String("allowlist", "", "comma-separated allowed host/suffix/CIDR targets (controlled testbed)")
+	concurrency := fs.Int("concurrency", 8, "maximum concurrent probes (1-64)")
 	out := fs.String("out", "probe.json", "output probe report JSON")
 	baseline := fs.String("baseline", "", "optional baseline probe JSON for drift detection")
 	timeoutSec := fs.Int("timeout", 5, "per-target timeout in seconds")
@@ -148,15 +154,18 @@ func runProbe(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return contracts.ExitInvalidInput
 	}
-	if strings.TrimSpace(*targets) == "" {
-		fmt.Fprintln(os.Stderr, "error: --targets is required")
-		return contracts.ExitInvalidInput
-	}
-	var tlist []string
-	for _, t := range strings.Split(*targets, ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			tlist = append(tlist, t)
+	tlist := splitCommaList(*targets)
+	if *targetsFile != "" {
+		fromFile, err := probe.ReadTargetsFile(*targetsFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "read targets file error:", err)
+			return contracts.ExitInvalidInput
 		}
+		tlist = append(tlist, fromFile...)
+	}
+	if len(tlist) == 0 {
+		fmt.Fprintln(os.Stderr, "error: --targets or --targets-file is required")
+		return contracts.ExitInvalidInput
 	}
 	var base *contracts.ProbeReport
 	if *baseline != "" {
@@ -172,7 +181,9 @@ func runProbe(args []string) int {
 		Protocol:           *proto,
 		Timeout:            time.Duration(*timeoutSec) * time.Second,
 		InsecureSkipVerify: *insecure,
-		RateLimitDelay:     100 * time.Millisecond,
+		RateLimitDelay:     25 * time.Millisecond,
+		Concurrency:        *concurrency,
+		Allowlist:          splitCommaList(*allowlist),
 		Baseline:           base,
 	})
 	if err := contracts.WriteJSONFile(*out, rep); err != nil {
@@ -202,6 +213,7 @@ func runPolicy(args []string) int {
 	waiversPath := fs.String("waivers", "", "optional waivers JSON array path")
 	criticality := fs.String("criticality", "medium", "asset criticality: low, medium, high, critical")
 	exposure := fs.String("exposure", "internal", "asset exposure: internal, partner, internet")
+	sensitivity := fs.String("data-sensitivity", "internal", "data sensitivity: public, internal, confidential, regulated, classified")
 	retention := fs.Int("retention-years", 5, "data retention horizon in years")
 	out := fs.String("out", "policy.json", "output policy decision JSON")
 	sarifOut := fs.String("sarif", "", "optional SARIF 2.1.0 output path")
@@ -222,9 +234,10 @@ func runPolicy(args []string) int {
 		SchemaVersion: contracts.SchemaVersion,
 		Profile:       *profile,
 		AssetContext: contracts.AssetContext{
-			Criticality:    *criticality,
-			Exposure:       *exposure,
-			RetentionYears: *retention,
+			Criticality:     *criticality,
+			Exposure:        *exposure,
+			DataSensitivity: *sensitivity,
+			RetentionYears:  *retention,
 		},
 		CBOM: cbom,
 	}
@@ -369,7 +382,7 @@ func runEvidence(args []string) int {
 func runVerify(args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	envPath := fs.String("envelope", "", "DSSE envelope JSON path")
-	trustRoot := fs.String("trust-root", "", "public trust root JSON path")
+	trustRoot := fs.String("trust-root", "", "public trust root JSON path, comma-separated paths, or directory")
 	cbomPath := fs.String("cbom", "", "optional CBOM JSON to verify digest binding")
 	policyPath := fs.String("policy", "", "optional policy output JSON to verify binding")
 	probePath := fs.String("probe", "", "optional probe report JSON to verify binding")
@@ -381,14 +394,18 @@ func runVerify(args []string) int {
 		fmt.Fprintln(os.Stderr, "error: --envelope and --trust-root are required")
 		return contracts.ExitInvalidInput
 	}
-	vr := evidence.Verify(evidence.VerifyRequest{
-		EnvelopePath:  *envPath,
-		TrustRootPath: *trustRoot,
-		CBOMPath:      *cbomPath,
-		PolicyPath:    *policyPath,
-		ProbePath:     *probePath,
-		TLogPath:      *tlog,
-	})
+	roots, err := evidence.ExpandTrustRoots(*trustRoot)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pqcverify: trust-root error:", err)
+		return contracts.ExitEvidenceFailure
+	}
+	vr := evidence.VerifyWithAnyTrustRootFull(evidence.VerifyRequest{
+		EnvelopePath: *envPath,
+		CBOMPath:     *cbomPath,
+		PolicyPath:   *policyPath,
+		ProbePath:    *probePath,
+		TLogPath:     *tlog,
+	}, roots)
 	if !vr.Valid {
 		fmt.Fprintf(os.Stderr, "pqcverify: FAILED — %s\n", strings.Join(vr.Errors, "; "))
 		return contracts.ExitEvidenceFailure
@@ -455,23 +472,68 @@ func runWebhook(args []string) int {
 	fs := flag.NewFlagSet("webhook", flag.ContinueOnError)
 	addr := fs.String("addr", ":8443", "listen address")
 	profile := fs.String("profile", "", "required policy profile (optional)")
+	trustRoot := fs.String("trust-root", "", "optional Ed25519 trust root JSON/dir to cryptographically verify openpqc.dev/envelope")
 	tlsCert := fs.String("tls-cert", "", "TLS cert path (for Kubernetes HTTPS webhook)")
 	tlsKey := fs.String("tls-key", "", "TLS key path")
 	if err := fs.Parse(args); err != nil {
 		return contracts.ExitInvalidInput
 	}
-	mux := gate.NewWebhookMux(*profile)
-	fmt.Printf("openpqc webhook listening on %s (requiredProfile=%q)\n", *addr, *profile)
+	var roots []string
+	if strings.TrimSpace(*trustRoot) != "" {
+		var err error
+		roots, err = evidence.ExpandTrustRoots(*trustRoot)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "webhook trust-root error:", err)
+			return contracts.ExitInvalidInput
+		}
+	}
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           gate.NewWebhookMuxWithTrustRoots(*profile, roots),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	fmt.Printf("openpqc webhook listening on %s (requiredProfile=%q trustRoots=%d)\n", *addr, *profile, len(roots))
 	var err error
 	if *tlsCert != "" && *tlsKey != "" {
-		err = http.ListenAndServeTLS(*addr, *tlsCert, *tlsKey, mux)
+		err = srv.ListenAndServeTLS(*tlsCert, *tlsKey)
 	} else {
-		err = http.ListenAndServe(*addr, mux)
+		err = srv.ListenAndServe()
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "webhook error:", err)
 		return contracts.ExitToolError
 	}
+	return contracts.ExitPass
+}
+
+func runPortfolio(args []string) int {
+	fs := flag.NewFlagSet("portfolio", flag.ContinueOnError)
+	dir := fs.String("dir", "demo-output", "directory tree containing policy*.json outputs")
+	out := fs.String("out", "portfolio.json", "output fleet portfolio JSON")
+	htmlOut := fs.String("html", "", "optional HTML portfolio report")
+	if err := fs.Parse(args); err != nil {
+		return contracts.ExitInvalidInput
+	}
+	rep, err := policy.AggregatePortfolio(*dir, time.Now().UTC())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "portfolio error:", err)
+		return contracts.ExitInvalidInput
+	}
+	if err := contracts.WriteJSONFile(*out, rep); err != nil {
+		fmt.Fprintln(os.Stderr, "write portfolio JSON error:", err)
+		return contracts.ExitToolError
+	}
+	if *htmlOut != "" {
+		if err := os.WriteFile(*htmlOut, []byte(policy.RenderPortfolioHTML(rep)), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, "write portfolio HTML error:", err)
+			return contracts.ExitToolError
+		}
+	}
+	fmt.Printf("portfolio: services=%d readiness=%.1f%% avgRisk=%.1f pass=%d waived=%d fail=%d -> %s\n",
+		rep.ServiceCount, rep.ReadinessPercent, rep.AverageRiskScore, rep.PassCount, rep.WaivedCount, rep.FailCount, *out)
 	return contracts.ExitPass
 }
 
@@ -527,11 +589,32 @@ func runDashboard(args []string) int {
 		return contracts.ExitPass
 	}
 	fmt.Printf("openpqc dashboard serving %s at http://%s\n", *dir, *addr)
-	if err := http.ListenAndServe(*addr, dashboard.NewMux(*dir)); err != nil {
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           dashboard.NewMux(*dir),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, "dashboard server error:", err)
 		return contracts.ExitToolError
 	}
 	return contracts.ExitPass
+}
+
+func splitCommaList(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func runAuditReport(args []string) int {

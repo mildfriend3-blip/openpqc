@@ -16,9 +16,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openpqc/openpqc/internal/contracts"
@@ -30,6 +32,27 @@ type Options struct {
 	AdapterTimeout time.Duration
 	ScanBinaries   bool
 	ExcludeNames   []string
+	Workers        int    // parallel scanner goroutines (0 = auto)
+	NoIgnore       bool   // ignore .openpqcignore if true
+	RulesPath      string // optional custom JSON rules file
+}
+
+// CustomRuleSpec enables enterprise/org-specific regex crypto rules without recompiling OpenPQC.
+type CustomRuleSpec struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Family      string   `json:"family"`
+	Primitive   string   `json:"primitive"`
+	ParamSet    string   `json:"parameterSet,omitempty"`
+	Curve       string   `json:"curve,omitempty"`
+	KeySize     int      `json:"keySize,omitempty"`
+	ClassicalSL int      `json:"classicalSecurityLevel,omitempty"`
+	QuantumSL   int      `json:"nistQuantumSecurityLevel"`
+	Risk        string   `json:"quantumRisk"`
+	Confidence  float64  `json:"confidence"`
+	Remediation string   `json:"remediation"`
+	Languages   []string `json:"languages,omitempty"`
+	Pattern     string   `json:"pattern"`
 }
 
 type rule struct {
@@ -173,7 +196,20 @@ func buildRules() []rule {
 	}
 }
 
-// Scan discovers cryptographic assets under opts.RootDir and emits a CycloneDX 1.6 CBOM.
+type scanTask struct {
+	idx  int
+	path string
+	rel  string
+	kind string // manifest, cert, binary, text
+	lang string
+}
+
+type scanTaskResult struct {
+	comps       []contracts.CBOMComponent
+	privSkipped int
+}
+
+// Scan discovers cryptographic assets under opts.RootDir using a parallel worker pool and emits a deterministic CycloneDX 1.6 CBOM.
 func Scan(opts Options) (contracts.CBOM, error) {
 	if opts.RootDir == "" {
 		return contracts.CBOM{}, fmt.Errorf("root directory is required")
@@ -184,6 +220,29 @@ func Scan(opts Options) (contracts.CBOM, error) {
 	}
 	if !info.IsDir() {
 		return contracts.CBOM{}, fmt.Errorf("scan target must be a directory: %s", opts.RootDir)
+	}
+
+	activeRules := rules
+	if opts.RulesPath != "" {
+		extra, err := loadCustomRules(opts.RulesPath)
+		if err != nil {
+			return contracts.CBOM{}, fmt.Errorf("load custom rules: %w", err)
+		}
+		combined := make([]rule, 0, len(rules)+len(extra))
+		combined = append(combined, rules...)
+		combined = append(combined, extra...)
+		activeRules = combined
+	}
+
+	var ignores []string
+	if !opts.NoIgnore {
+		ignores = loadIgnorePatterns(opts.RootDir)
+	}
+	absRulesPath := ""
+	if opts.RulesPath != "" {
+		if ap, err := filepath.Abs(opts.RulesPath); err == nil {
+			absRulesPath = filepath.Clean(ap)
+		}
 	}
 
 	owners := loadCodeOwners(opts.RootDir)
@@ -211,28 +270,33 @@ func Scan(opts Options) (contracts.CBOM, error) {
 		Dependencies: []contracts.CBOMDep{},
 	}
 
-	fileDeps := map[string][]string{}
-	idx := 0
+	var tasks []scanTask
 	privateKeysSkipped := 0
 
 	err = filepath.WalkDir(opts.RootDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
+		rel, _ := filepath.Rel(opts.RootDir, path)
+		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
 			if skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			if rel != "." && (matchesIgnore(rel, d.Name(), true, ignores) || matchesExclude(rel, d.Name(), opts.ExcludeNames)) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 
-		rel, _ := filepath.Rel(opts.RootDir, path)
-		rel = filepath.ToSlash(rel)
 		base := strings.ToLower(d.Name())
 		ext := strings.ToLower(filepath.Ext(base))
 
-		for _, ex := range opts.ExcludeNames {
-			if strings.EqualFold(base, ex) || strings.EqualFold(rel, ex) {
+		if matchesIgnore(rel, d.Name(), false, ignores) || matchesExclude(rel, d.Name(), opts.ExcludeNames) {
+			return nil
+		}
+		if absRulesPath != "" {
+			if ap, err := filepath.Abs(path); err == nil && filepath.Clean(ap) == absRulesPath {
 				return nil
 			}
 		}
@@ -248,39 +312,19 @@ func Scan(opts Options) (contracts.CBOM, error) {
 			return nil
 		}
 
-		// Dependency manifest scanning (go.mod, package.json, requirements.txt, Cargo.toml, pom.xml, Gradle).
 		if isManifestFile(base) {
-			if raw, err := os.ReadFile(path); err == nil && len(raw) <= 1024*1024 {
-				comps := scanManifestContent(rel, strings.Split(string(raw), "\n"), owners, &idx)
-				for _, c := range comps {
-					cbom.Components = append(cbom.Components, c)
-					fileDeps[rel] = append(fileDeps[rel], c.BOMRef)
-				}
-			}
+			tasks = append(tasks, scanTask{idx: len(tasks), path: path, rel: rel, kind: "manifest"})
 			return nil
 		}
-
-		// Certificate parsing (.pem, .crt, .cer, .der)
 		if ext == ".pem" || ext == ".crt" || ext == ".cer" || ext == ".der" {
-			comps := scanCertificateFile(path, rel, owners, &idx, &privateKeysSkipped)
-			for _, c := range comps {
-				cbom.Components = append(cbom.Components, c)
-				fileDeps[rel] = append(fileDeps[rel], c.BOMRef)
-			}
+			tasks = append(tasks, scanTask{idx: len(tasks), path: path, rel: rel, kind: "cert"})
 			return nil
 		}
-
-		// Best-effort binary inspection
 		if opts.ScanBinaries && binaryExts[ext] {
-			comps := scanBinaryFile(path, rel, owners, &idx)
-			for _, c := range comps {
-				cbom.Components = append(cbom.Components, c)
-				fileDeps[rel] = append(fileDeps[rel], c.BOMRef)
-			}
+			tasks = append(tasks, scanTask{idx: len(tasks), path: path, rel: rel, kind: "binary"})
 			return nil
 		}
 
-		// Source & config scanning
 		lang, ok := sourceExts[ext]
 		if !ok {
 			if base == "sshd_config" || base == "ssh_config" || base == "openssl.cnf" || base == "nginx.conf" {
@@ -289,16 +333,52 @@ func Scan(opts Options) (contracts.CBOM, error) {
 				return nil
 			}
 		}
-
-		comps := scanTextFile(path, rel, lang, owners, &idx, &privateKeysSkipped)
-		for _, c := range comps {
-			cbom.Components = append(cbom.Components, c)
-			fileDeps[rel] = append(fileDeps[rel], c.BOMRef)
-		}
+		tasks = append(tasks, scanTask{idx: len(tasks), path: path, rel: rel, kind: "text", lang: lang})
 		return nil
 	})
 	if err != nil {
 		return contracts.CBOM{}, err
+	}
+
+	workers := opts.Workers
+	if workers <= 0 {
+		workers = runtime.NumCPU()
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 16 {
+		workers = 16
+	}
+	if len(tasks) < workers && len(tasks) > 0 {
+		workers = len(tasks)
+	}
+
+	results := make([]scanTaskResult, len(tasks))
+	if len(tasks) > 0 {
+		taskCh := make(chan scanTask, len(tasks))
+		for _, t := range tasks {
+			taskCh <- t
+		}
+		close(taskCh)
+
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for t := range taskCh {
+					results[t.idx] = executeScanTask(t, owners, activeRules)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	var allComps []contracts.CBOMComponent
+	for _, r := range results {
+		privateKeysSkipped += r.privSkipped
+		allComps = append(allComps, r.comps...)
 	}
 
 	// Run optional external stdin/stdout JSON adapters.
@@ -312,13 +392,10 @@ func Scan(opts Options) (contracts.CBOM, error) {
 			return contracts.CBOM{}, fmt.Errorf("adapter %q failed: %w", adapterCmd, err)
 		}
 		for _, f := range resp.Findings {
-			idx++
-			ref := fmt.Sprintf("crypto-%04d", idx)
 			owner := matchOwner(f.Location, owners)
 			c := contracts.CBOMComponent{
-				Type:   "cryptographic-asset",
-				BOMRef: ref,
-				Name:   f.Algorithm,
+				Type: "cryptographic-asset",
+				Name: f.Algorithm,
 				CryptoProperties: &contracts.CryptoProperties{
 					AssetType: "algorithm",
 					AlgorithmProperties: &contracts.AlgorithmProperties{
@@ -339,10 +416,47 @@ func Scan(opts Options) (contracts.CBOM, error) {
 					{Name: "openpqc:remediation", Value: f.Remediation},
 				},
 			}
-			cbom.Components = append(cbom.Components, c)
-			fileDeps[f.Location] = append(fileDeps[f.Location], ref)
+			allComps = append(allComps, c)
 		}
 	}
+
+	// Deterministic sort guarantees reproducible CBOMs & clean diffs across runs/workers.
+	sort.Slice(allComps, func(i, j int) bool {
+		li, lineI := compLocation(allComps[i])
+		lj, lineJ := compLocation(allComps[j])
+		if li != lj {
+			return li < lj
+		}
+		if lineI != lineJ {
+			return lineI < lineJ
+		}
+		ri := contracts.GetProperty(allComps[i].Properties, "openpqc:ruleId")
+		rj := contracts.GetProperty(allComps[j].Properties, "openpqc:ruleId")
+		if ri != rj {
+			return ri < rj
+		}
+		return allComps[i].Name < allComps[j].Name
+	})
+
+	fileDeps := map[string][]string{}
+	for i := range allComps {
+		prefix := "crypto"
+		switch contracts.GetProperty(allComps[i].Properties, "openpqc:source") {
+		case "x509":
+			prefix = "cert"
+		case "manifest":
+			prefix = "lib"
+		case "binary":
+			prefix = "bin"
+		}
+		ref := fmt.Sprintf("%s-%04d", prefix, i+1)
+		allComps[i].BOMRef = ref
+		loc, _ := compLocation(allComps[i])
+		if loc != "" {
+			fileDeps[loc] = append(fileDeps[loc], ref)
+		}
+	}
+	cbom.Components = allComps
 
 	// Build crypto dependency graph.
 	var files []string
@@ -363,14 +477,39 @@ func Scan(opts Options) (contracts.CBOM, error) {
 	return cbom, nil
 }
 
-func scanTextFile(path, rel, lang string, owners []codeOwnerRule, idx *int, privateKeysSkipped *int) []contracts.CBOMComponent {
+func executeScanTask(t scanTask, owners []codeOwnerRule, activeRules []rule) scanTaskResult {
+	switch t.kind {
+	case "manifest":
+		if raw, err := os.ReadFile(t.path); err == nil && len(raw) <= 1024*1024 {
+			return scanTaskResult{comps: scanManifestContent(t.rel, strings.Split(string(raw), "\n"), owners)}
+		}
+		return scanTaskResult{}
+	case "cert":
+		comps, skipped := scanCertificateFile(t.path, t.rel, owners)
+		return scanTaskResult{comps: comps, privSkipped: skipped}
+	case "binary":
+		return scanTaskResult{comps: scanBinaryFile(t.path, t.rel, owners)}
+	default:
+		comps, skipped := scanTextFile(t.path, t.rel, t.lang, owners, activeRules)
+		return scanTaskResult{comps: comps, privSkipped: skipped}
+	}
+}
+
+func compLocation(c contracts.CBOMComponent) (string, int) {
+	if c.Evidence != nil && len(c.Evidence.Occurrences) > 0 {
+		return c.Evidence.Occurrences[0].Location, c.Evidence.Occurrences[0].Line
+	}
+	return "", 0
+}
+
+func scanTextFile(path, rel, lang string, owners []codeOwnerRule, activeRules []rule) ([]contracts.CBOMComponent, int) {
 	fi, err := os.Stat(path)
 	if err != nil || fi.Size() > 2*1024*1024 {
-		return nil
+		return nil, 0
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, 0
 	}
 	defer f.Close()
 
@@ -378,11 +517,10 @@ func scanTextFile(path, rel, lang string, owners []codeOwnerRule, idx *int, priv
 	head := make([]byte, 128)
 	n, _ := f.Read(head)
 	if bytes.Contains(head[:n], []byte("PRIVATE KEY-----")) {
-		*privateKeysSkipped++
-		return nil
+		return nil, 1
 	}
 	if _, err := f.Seek(0, 0); err != nil {
-		return nil
+		return nil, 0
 	}
 
 	var out []contracts.CBOMComponent
@@ -437,11 +575,9 @@ func scanTextFile(path, rel, lang string, owners []codeOwnerRule, idx *int, priv
 				rem = "Hybrid PQC SSH KEX present; ensure legacy fallback algorithms are removed over time."
 				qsl = 3
 			}
-			*idx++
 			out = append(out, contracts.CBOMComponent{
-				Type:   "cryptographic-asset",
-				BOMRef: fmt.Sprintf("crypto-%04d", *idx),
-				Name:   "SSH-KexAlgorithms",
+				Type: "cryptographic-asset",
+				Name: "SSH-KexAlgorithms",
 				CryptoProperties: &contracts.CryptoProperties{
 					AssetType: "protocol",
 					ProtocolProperties: &contracts.ProtocolProperties{
@@ -469,7 +605,7 @@ func scanTextFile(path, rel, lang string, owners []codeOwnerRule, idx *int, priv
 		}
 
 		seenOnLine := map[string]bool{}
-		for _, r := range rules {
+		for _, r := range activeRules {
 			if r.ID == "CR-SSH-CONFIG" {
 				continue
 			}
@@ -489,11 +625,9 @@ func scanTextFile(path, rel, lang string, owners []codeOwnerRule, idx *int, priv
 			}
 			seenOnLine[r.ID] = true
 
-			*idx++
 			out = append(out, contracts.CBOMComponent{
-				Type:   "cryptographic-asset",
-				BOMRef: fmt.Sprintf("crypto-%04d", *idx),
-				Name:   r.Name,
+				Type: "cryptographic-asset",
+				Name: r.Name,
 				CryptoProperties: &contracts.CryptoProperties{
 					AssetType: "algorithm",
 					AlgorithmProperties: &contracts.AlgorithmProperties{
@@ -519,18 +653,17 @@ func scanTextFile(path, rel, lang string, owners []codeOwnerRule, idx *int, priv
 			})
 		}
 	}
-	return out
+	return out, 0
 }
 
-func scanCertificateFile(path, rel string, owners []codeOwnerRule, idx *int, privateKeysSkipped *int) []contracts.CBOMComponent {
+func scanCertificateFile(path, rel string, owners []codeOwnerRule) ([]contracts.CBOMComponent, int) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, 0
 	}
 	// Never process PEM blocks containing private keys.
 	if bytes.Contains(raw, []byte("PRIVATE KEY-----")) {
-		*privateKeysSkipped++
-		return nil
+		return nil, 1
 	}
 
 	var certs []*x509.Certificate
@@ -557,11 +690,9 @@ func scanCertificateFile(path, rel string, owners []codeOwnerRule, idx *int, pri
 	owner := matchOwner(rel, owners)
 	for _, c := range certs {
 		algo, keySize, risk, rem := classifyCertKey(c)
-		*idx++
 		out = append(out, contracts.CBOMComponent{
-			Type:   "cryptographic-asset",
-			BOMRef: fmt.Sprintf("cert-%04d", *idx),
-			Name:   fmt.Sprintf("X.509:%s", c.Subject.CommonName),
+			Type: "cryptographic-asset",
+			Name: fmt.Sprintf("X.509:%s", c.Subject.CommonName),
 			CryptoProperties: &contracts.CryptoProperties{
 				AssetType: "certificate",
 				CertificateProps: &contracts.CertificateProps{
@@ -587,7 +718,7 @@ func scanCertificateFile(path, rel string, owners []codeOwnerRule, idx *int, pri
 			},
 		})
 	}
-	return out
+	return out, 0
 }
 
 func classifyCertKey(c *x509.Certificate) (algo string, bits int, risk, rem string) {
@@ -610,7 +741,7 @@ func classifyCertKey(c *x509.Certificate) (algo string, bits int, risk, rem stri
 	}
 }
 
-func scanBinaryFile(path, rel string, owners []codeOwnerRule, idx *int) []contracts.CBOMComponent {
+func scanBinaryFile(path, rel string, owners []codeOwnerRule) []contracts.CBOMComponent {
 	fi, err := os.Stat(path)
 	if err != nil || fi.Size() > 32*1024*1024 {
 		return nil
@@ -635,15 +766,13 @@ func scanBinaryFile(path, rel string, owners []codeOwnerRule, idx *int) []contra
 	var out []contracts.CBOMComponent
 	for _, ind := range indicators {
 		if bytes.Contains(b, []byte(ind.token)) {
-			*idx++
 			out = append(out, contracts.CBOMComponent{
-				Type:   "cryptographic-asset",
-				BOMRef: fmt.Sprintf("bin-%04d", *idx),
-				Name:   ind.name,
+				Type: "cryptographic-asset",
+				Name: ind.name,
 				CryptoProperties: &contracts.CryptoProperties{
 					AssetType: "algorithm",
 					AlgorithmProperties: &contracts.AlgorithmProperties{
-						ExecutionEnvironment: "binary",
+						ExecutionEnvironment:   "binary",
 						ParameterSetIdentifier: ind.token,
 					},
 				},
@@ -729,4 +858,122 @@ func matchOwner(rel string, rules []codeOwnerRule) string {
 		}
 	}
 	return owner
+}
+
+func loadIgnorePatterns(root string) []string {
+	b, err := os.ReadFile(filepath.Join(root, ".openpqcignore"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, filepath.ToSlash(line))
+	}
+	return out
+}
+
+func matchesExclude(rel, base string, excludes []string) bool {
+	for _, ex := range excludes {
+		ex = filepath.ToSlash(strings.TrimSpace(ex))
+		if ex == "" {
+			continue
+		}
+		clean := strings.TrimSuffix(ex, "/")
+		if strings.EqualFold(base, clean) || strings.EqualFold(rel, clean) || strings.HasPrefix(strings.ToLower(rel), strings.ToLower(clean)+"/") {
+			return true
+		}
+		if ok, _ := filepath.Match(ex, base); ok {
+			return true
+		}
+		if ok, _ := filepath.Match(ex, rel); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesIgnore(rel, base string, isDir bool, patterns []string) bool {
+	for _, pat := range patterns {
+		dirOnly := strings.HasSuffix(pat, "/")
+		clean := strings.TrimSuffix(pat, "/")
+		if clean == "" {
+			continue
+		}
+		if dirOnly {
+			if isDir && (strings.EqualFold(rel, clean) || strings.EqualFold(base, clean)) {
+				return true
+			}
+			if strings.HasPrefix(strings.ToLower(rel), strings.ToLower(clean)+"/") {
+				return true
+			}
+			continue
+		}
+		if strings.EqualFold(rel, clean) || strings.EqualFold(base, clean) {
+			return true
+		}
+		if ok, _ := filepath.Match(clean, base); ok {
+			return true
+		}
+		if ok, _ := filepath.Match(clean, rel); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func loadCustomRules(path string) ([]rule, error) {
+	var specs []CustomRuleSpec
+	if err := contracts.ReadJSONFile(path, &specs); err != nil {
+		return nil, err
+	}
+	out := make([]rule, 0, len(specs))
+	for _, s := range specs {
+		if s.ID == "" || s.Name == "" || s.Pattern == "" {
+			return nil, fmt.Errorf("custom rule must specify id, name, and pattern")
+		}
+		re, err := regexp.Compile(s.Pattern)
+		if err != nil {
+			return nil, fmt.Errorf("invalid regex in rule %q: %w", s.ID, err)
+		}
+		var langs map[string]bool
+		if len(s.Languages) > 0 {
+			langs = make(map[string]bool, len(s.Languages))
+			for _, l := range s.Languages {
+				langs[strings.ToLower(strings.TrimSpace(l))] = true
+			}
+		}
+		risk := s.Risk
+		if risk == "" {
+			risk = contracts.RiskMedium
+		}
+		conf := s.Confidence
+		if conf <= 0 || conf > 1 {
+			conf = 0.85
+		}
+		fam := s.Family
+		if fam == "" {
+			fam = s.Name
+		}
+		out = append(out, rule{
+			ID:          s.ID,
+			Name:        s.Name,
+			Family:      fam,
+			Primitive:   s.Primitive,
+			ParamSet:    s.ParamSet,
+			Curve:       s.Curve,
+			KeySize:     s.KeySize,
+			ClassicalSL: s.ClassicalSL,
+			QuantumSL:   s.QuantumSL,
+			Risk:        risk,
+			Confidence:  conf,
+			Remediation: s.Remediation,
+			Languages:   langs,
+			Pattern:     re,
+		})
+	}
+	return out, nil
 }

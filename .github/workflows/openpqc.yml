@@ -5,24 +5,92 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  openpqc-test-and-scan:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      security-events: write
+  test-and-build:
+    name: Vet, Test & Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.27"
-      - name: Run unit & red-team security tests
-        run: go test -v ./...
-      - name: Build OpenPQC & standalone verifier
+          go-version-file: go.mod
+      - name: Verify Go vet
+        run: go vet ./...
+      - name: Run unit, security & formal property tests
+        shell: bash
         run: |
-          go build -o bin/openpqc ./cmd/openpqc
-          go build -o bin/pqcverify ./cmd/pqcverify
-      - name: Run PQC conformance lab
-        run: ./bin/openpqc conform --out conformance.json --html conformance.html
-      - name: Run PQC-MigBench
-        run: ./bin/openpqc bench --corpus examples/demo-corpus --truth examples/demo-corpus/ground-truth.json --out bench.json
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            go test -race -v ./...
+          else
+            go test -v ./...
+          fi
+      - name: Fuzz smoke check on DSSE verifier
+        run: go test -fuzz=FuzzVerifyEnvelopeNeverPanics -fuzztime=5s ./security
+      - name: Enforce pqcverify minimal import boundary (SPEC-004)
+        shell: bash
+        run: |
+          if go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./cmd/pqcverify | grep -E 'internal/(scan|probe|policy|gate|conform|bench|dashboard)'; then
+            echo "ERROR: pqcverify must remain isolated to contracts and evidence"
+            exit 1
+          fi
+      - name: Build all 10 OpenPQC binaries
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            pwsh -File ./scripts/build-all.ps1
+          else
+            chmod +x ./scripts/*.sh
+            ./scripts/build-all.sh
+          fi
+
+  e2e-conformance-bench-airgap:
+    name: E2E Pipeline, Conformance, PQC-MigBench & Air-Gap Bundle
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build all binaries & run E2E demo + 100-repo benchmark
+        run: |
+          chmod +x ./scripts/*.sh
+          ./scripts/build-all.sh
+          ./scripts/demo-e2e.sh
+      - name: Enforce PQC-MigBench quality thresholds
+        run: |
+          python3 -c "import json; m=json.load(open('demo-output/bench.json'))['metrics']; print(m); assert m['f1'] >= 0.99 and m['recall'] == 1.0 and m['downgradeDetected'] and m['tamperRejectedCount'] == m['tamperTotalCount'], 'benchmark threshold failed'"
+      - name: Build & verify offline air-gap bundle checksums
+        run: |
+          ./scripts/make-airgap-bundle.sh
+          ./bin/openpqc verify-bundle --bundle openpqc-airgap-bundle-v1.0.0.zip
+      - name: Upload reports & SARIF artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: openpqc-ci-reports
+          path: |
+            demo-output/dashboard.html
+            demo-output/conformance.html
+            demo-output/audit-report.html
+            demo-output/portfolio.html
+            demo-output/bench-report.html
+            demo-output/PAPER_DRAFT.md
+            demo-output/openpqc.sarif
+            demo-output/migration-pr.md
+
+  container-smoke:
+    name: Hardened Scratch Container Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & test non-root scratch container
+        run: |
+          docker build -t openpqc:ci .
+          docker run --rm openpqc:ci version

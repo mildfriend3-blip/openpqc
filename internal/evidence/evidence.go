@@ -89,7 +89,15 @@ func Sign(req SignRequest) (contracts.DSSEEnvelope, contracts.InTotoStatement, e
 	if err != nil || len(privBytes) != ed25519.PrivateKeySize {
 		return contracts.DSSEEnvelope{}, contracts.InTotoStatement{}, fmt.Errorf("invalid Ed25519 private key")
 	}
-	priv := ed25519.PrivateKey(privBytes)
+	signer := NewEd25519LocalSigner(privFile.KeyID, ed25519.PrivateKey(privBytes))
+	return SignWithSigner(req, signer)
+}
+
+// SignWithSigner builds and signs an in-toto v1 DSSE envelope using any Signer (local Ed25519, KMS, HSM, or keyless).
+func SignWithSigner(req SignRequest, signer Signer) (contracts.DSSEEnvelope, contracts.InTotoStatement, error) {
+	if signer == nil {
+		return contracts.DSSEEnvelope{}, contracts.InTotoStatement{}, fmt.Errorf("signer is required")
+	}
 
 	cbomHash, _, err := contracts.SHA256File(req.CBOMPath)
 	if err != nil {
@@ -180,19 +188,22 @@ func Sign(req SignRequest) (contracts.DSSEEnvelope, contracts.InTotoStatement, e
 		return contracts.DSSEEnvelope{}, stmt, err
 	}
 	pae := contracts.FormatDSSEPAE(contracts.DSSEPayloadType, payload)
-	sig := ed25519.Sign(priv, pae)
+	sig, err := signer.Sign(pae)
+	if err != nil {
+		return contracts.DSSEEnvelope{}, stmt, fmt.Errorf("sign PAE: %w", err)
+	}
 
 	env := contracts.DSSEEnvelope{
 		PayloadType: contracts.DSSEPayloadType,
 		Payload:     base64.StdEncoding.EncodeToString(payload),
 		Signatures: []contracts.DSSESignature{{
-			KeyID: privFile.KeyID,
+			KeyID: signer.KeyID(),
 			Sig:   base64.StdEncoding.EncodeToString(sig),
 		}},
 	}
 
 	if req.TLogPath != "" {
-		if err := AppendTLog(req.TLogPath, env, cbomHash, privFile.KeyID); err != nil {
+		if err := AppendTLog(req.TLogPath, env, cbomHash, signer.KeyID()); err != nil {
 			return env, stmt, fmt.Errorf("append tlog: %w", err)
 		}
 	}
@@ -424,6 +435,7 @@ func readTLog(path string) ([]contracts.TLogEntry, error) {
 	defer f.Close()
 	var out []contracts.TLogEntry
 	s := bufio.NewScanner(f)
+	s.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for s.Scan() {
 		line := strings.TrimSpace(s.Text())
 		if line == "" {

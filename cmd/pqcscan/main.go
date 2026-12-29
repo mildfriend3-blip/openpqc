@@ -13,19 +13,23 @@ import (
 func main() {
 	target := flag.String("target", ".", "directory to scan")
 	out := flag.String("out", "cbom.json", "output CycloneDX 1.6 CBOM path")
-	adapters := flag.String("adapters", "", "comma-separated adapter binaries")
+	adapters := flag.String("adapters", "", "comma-separated adapter binaries (openpqc.adapter/v1)")
 	binaries := flag.Bool("binaries", false, "enable best-effort binary inspection")
+	exclude := flag.String("exclude", "", "comma-separated file/dir names or globs to exclude")
+	rulesPath := flag.String("rules", "", "optional custom regex rules JSON file")
+	workers := flag.Int("workers", 0, "parallel scanner workers (0 = auto)")
+	noIgnore := flag.Bool("no-ignore", false, "ignore .openpqcignore rules")
 	flag.Parse()
 
-	var list []string
-	if strings.TrimSpace(*adapters) != "" {
-		for _, a := range strings.Split(*adapters, ",") {
-			if a = strings.TrimSpace(a); a != "" {
-				list = append(list, a)
-			}
-		}
-	}
-	cbom, err := scan.Scan(scan.Options{RootDir: *target, Adapters: list, ScanBinaries: *binaries})
+	cbom, err := scan.Scan(scan.Options{
+		RootDir:      *target,
+		Adapters:     splitComma(*adapters),
+		ScanBinaries: *binaries,
+		ExcludeNames: splitComma(*exclude),
+		RulesPath:    *rulesPath,
+		Workers:      *workers,
+		NoIgnore:     *noIgnore,
+	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(contracts.ExitToolError)
@@ -35,4 +39,14 @@ func main() {
 		os.Exit(contracts.ExitToolError)
 	}
 	fmt.Printf("pqcscan: %d crypto asset(s) -> %s\n", len(cbom.Components), *out)
+}
+
+func splitComma(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

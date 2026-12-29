@@ -15,6 +15,12 @@ spec:
       labels:
         app: openpqc-webhook
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: webhook
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -25,6 +31,18 @@ spec:
             - "--profile={{ .Values.requiredProfile }}"
             - "--tls-cert=/tls/tls.crt"
             - "--tls-key=/tls/tls.key"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
           ports:
             - containerPort: {{ .Values.service.targetPort }}
           livenessProbe:

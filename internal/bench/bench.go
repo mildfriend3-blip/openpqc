@@ -31,6 +31,7 @@ func Run(corpusDir, groundTruthPath string) (contracts.BenchReport, error) {
 	cbom, err := scan.Scan(scan.Options{
 		RootDir:      corpusDir,
 		ExcludeNames: []string{"ground-truth.json", "waivers.json"},
+		NoIgnore:     true,
 	})
 	scanMs := time.Since(t0).Milliseconds()
 	if err != nil {

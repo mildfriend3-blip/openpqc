@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openpqc/openpqc/internal/contracts"
@@ -22,52 +24,91 @@ type Options struct {
 	Timeout            time.Duration
 	InsecureSkipVerify bool
 	RateLimitDelay     time.Duration
-	Allowlist          []string // optional controlled testbed allowlist (host/IP/suffix)
+	Concurrency        int      // bounded parallel probes (0 = default 8)
+	Allowlist          []string // optional controlled testbed allowlist (host/IP/suffix/CIDR)
 	Baseline           *contracts.ProbeReport
+}
+
+// ReadTargetsFile reads newline-delimited host:port targets (ignoring blanks and # comments).
+func ReadTargetsFile(path string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out, nil
 }
 
 func Run(opts Options) contracts.ProbeReport {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 5 * time.Second
 	}
+	conc := opts.Concurrency
+	if conc <= 0 {
+		conc = 8
+	}
+	if conc > 64 {
+		conc = 64
+	}
+	if len(opts.Targets) > 0 && conc > len(opts.Targets) {
+		conc = len(opts.Targets)
+	}
 	report := contracts.ProbeReport{
 		SchemaVersion: contracts.SchemaVersion,
 		Timestamp:     contracts.NowRFC3339(),
-		Results:       make([]contracts.ProbeResult, 0, len(opts.Targets)),
+		Results:       make([]contracts.ProbeResult, len(opts.Targets)),
 	}
-	for i, target := range opts.Targets {
-		if len(opts.Allowlist) > 0 && !targetAllowed(target, opts.Allowlist) {
-			report.Results = append(report.Results, contracts.ProbeResult{
-				Target:      target,
-				Protocol:    opts.Protocol,
-				Reachable:   false,
-				Error:       "target rejected by controlled-testbed allowlist",
-				QuantumRisk: contracts.RiskUnknown,
-			})
-			continue
+	if len(opts.Targets) > 0 {
+		sem := make(chan struct{}, conc)
+		var wg sync.WaitGroup
+		for i, target := range opts.Targets {
+			wg.Add(1)
+			go func(idx int, tgt string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if idx > 0 && opts.RateLimitDelay > 0 {
+					time.Sleep(opts.RateLimitDelay)
+				}
+				if len(opts.Allowlist) > 0 && !targetAllowed(tgt, opts.Allowlist) {
+					report.Results[idx] = contracts.ProbeResult{
+						Target:      tgt,
+						Protocol:    opts.Protocol,
+						Reachable:   false,
+						Error:       "target rejected by controlled-testbed allowlist",
+						QuantumRisk: contracts.RiskUnknown,
+					}
+					return
+				}
+				proto := strings.ToLower(opts.Protocol)
+				if proto == "" || proto == "auto" {
+					switch {
+					case strings.HasSuffix(tgt, ":22"):
+						proto = "ssh"
+					case strings.HasSuffix(tgt, ":500") || strings.HasSuffix(tgt, ":4500"):
+						proto = "ikev2"
+					default:
+						proto = "tls"
+					}
+				}
+				switch proto {
+				case "ssh":
+					report.Results[idx] = ProbeSSH(tgt, opts.Timeout)
+				case "ikev2":
+					report.Results[idx] = ProbeIKEv2(tgt, opts.Timeout)
+				default:
+					report.Results[idx] = ProbeTLS(tgt, opts.Timeout, opts.InsecureSkipVerify)
+				}
+			}(i, target)
 		}
-		if i > 0 && opts.RateLimitDelay > 0 {
-			time.Sleep(opts.RateLimitDelay)
-		}
-		proto := strings.ToLower(opts.Protocol)
-		if proto == "" || proto == "auto" {
-			switch {
-			case strings.HasSuffix(target, ":22"):
-				proto = "ssh"
-			case strings.HasSuffix(target, ":500") || strings.HasSuffix(target, ":4500"):
-				proto = "ikev2"
-			default:
-				proto = "tls"
-			}
-		}
-		switch proto {
-		case "ssh":
-			report.Results = append(report.Results, ProbeSSH(target, opts.Timeout))
-		case "ikev2":
-			report.Results = append(report.Results, ProbeIKEv2(target, opts.Timeout))
-		default:
-			report.Results = append(report.Results, ProbeTLS(target, opts.Timeout, opts.InsecureSkipVerify))
-		}
+		wg.Wait()
 	}
 	if opts.Baseline != nil {
 		report.Drift = CompareDrift(*opts.Baseline, report)

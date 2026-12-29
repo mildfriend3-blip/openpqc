@@ -69,7 +69,7 @@ func isManifestFile(base string) bool {
 	}
 }
 
-func scanManifestContent(rel string, lines []string, owners []codeOwnerRule, idx *int) []contracts.CBOMComponent {
+func scanManifestContent(rel string, lines []string, owners []codeOwnerRule) []contracts.CBOMComponent {
 	var out []contracts.CBOMComponent
 	owner := matchOwner(rel, owners)
 	for i, line := range lines {
@@ -81,10 +81,8 @@ func scanManifestContent(rel string, lines []string, owners []codeOwnerRule, idx
 			if !r.Pattern.MatchString(line) {
 				continue
 			}
-			*idx++
 			out = append(out, contracts.CBOMComponent{
 				Type:   "library",
-				BOMRef: fmt.Sprintf("lib-%04d", *idx),
 				Name:   r.Name,
 				CryptoProperties: &contracts.CryptoProperties{
 					AssetType: "algorithm",

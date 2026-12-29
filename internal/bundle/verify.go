@@ -33,7 +33,7 @@ func VerifyZipBundle(zipPath string) VerifyResult {
 	files := map[string]*zip.File{}
 	var sumsFile *zip.File
 	for _, f := range zr.File {
-		name := strings.ReplaceAll(f.Name, "\\", "/")
+		name := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "./")
 		files[name] = f
 		if strings.EqualFold(name, "SHA256SUMS") {
 			sumsFile = f
@@ -65,7 +65,7 @@ func VerifyZipBundle(zipPath string) VerifyResult {
 			return fail("malformed SHA256SUMS line: " + line)
 		}
 		want := strings.ToLower(strings.TrimSpace(parts[0]))
-		rel := strings.TrimSpace(parts[1])
+		rel := strings.TrimPrefix(strings.TrimSpace(parts[1]), "./")
 		// Guard against zip-slip path traversal (SPEC-006).
 		if strings.HasPrefix(rel, "/") || strings.Contains(rel, "..") || strings.Contains(rel, ":") {
 			return fail("unsafe path in SHA256SUMS: " + rel)

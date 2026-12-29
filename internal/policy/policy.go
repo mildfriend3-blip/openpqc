@@ -282,10 +282,12 @@ func Evaluate(input contracts.PolicyInput, customProfilePath string, now time.Ti
 		out.RejectedWaivers = append(out.RejectedWaivers, rw)
 	}
 
-	if totalPoints > 100 {
-		totalPoints = 100
+	// Smooth diminishing-returns risk curve in [0, 100) so remediation progress in large monorepos produces measurable deltas.
+	scaledRisk := 0.0
+	if totalPoints > 0 {
+		scaledRisk = 100.0 * totalPoints / (totalPoints + 100.0)
 	}
-	out.RiskScore = round1(totalPoints)
+	out.RiskScore = round1(scaledRisk)
 
 	// Determine decision.
 	switch {

@@ -1,0 +1,38 @@
+name: Bug Report
+description: Report a defect, false positive/negative, or fail-closed regression in OpenPQC.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! For **security vulnerabilities**, please use GitHub Private Vulnerability Reporting instead of a public issue (see `SECURITY.md`).
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - pqcscan (Discovery & CBOM)
+        - pqcprobe (Runtime Probing)
+        - pqcpolicy / portfolio (Policy Engine)
+        - pqcgate / webhook (CI & K8s Gate)
+        - pqcevidence / pqcverify (DSSE & TLog)
+        - pqcconform (Conformance Lab)
+        - pqcbench (PQC-MigBench)
+        - dashboard / scripts / docs
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected vs. actual behavior (including exit code if applicable).
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps
+      description: Exact command flags, sample snippet (no secrets or private keys), and OS / Go version (`openpqc version`, `go version`).
+    validations:
+      required: true

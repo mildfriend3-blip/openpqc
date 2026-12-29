@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new scanner rule, policy profile, adapter capability, or PQC standard alignment.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem & Target Persona
+      description: Which migration workflow or standard requirement (NIST IR 8547, CNSA 2.0, EU/UK PQC, air-gapped audit, CI/K8s) does this serve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design / CLI / Schema Impact
+      description: Describe the expected behavior and whether any spec (`SPEC-001`–`SPEC-008`) or schema changes are needed.
+    validations:
+      required: true

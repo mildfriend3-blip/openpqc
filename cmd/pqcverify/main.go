@@ -14,7 +14,7 @@ import (
 
 func main() {
 	envPath := flag.String("envelope", "", "DSSE envelope JSON path")
-	trustRoot := flag.String("trust-root", "", "public trust root JSON path")
+	trustRoot := flag.String("trust-root", "", "public trust root JSON path, comma-separated paths, or directory")
 	cbomPath := flag.String("cbom", "", "optional CBOM JSON path")
 	policyPath := flag.String("policy", "", "optional policy output JSON path")
 	probePath := flag.String("probe", "", "optional probe report JSON path")
@@ -22,17 +22,21 @@ func main() {
 	flag.Parse()
 
 	if *envPath == "" || *trustRoot == "" {
-		fmt.Fprintln(os.Stderr, "usage: pqcverify --envelope <file> --trust-root <file> [--cbom <file>] [--policy <file>] [--probe <file>] [--tlog <file>]")
+		fmt.Fprintln(os.Stderr, "usage: pqcverify --envelope <file> --trust-root <file|csv|dir> [--cbom <file>] [--policy <file>] [--probe <file>] [--tlog <file>]")
 		os.Exit(contracts.ExitInvalidInput)
 	}
-	vr := evidence.Verify(evidence.VerifyRequest{
-		EnvelopePath:  *envPath,
-		TrustRootPath: *trustRoot,
-		CBOMPath:      *cbomPath,
-		PolicyPath:    *policyPath,
-		ProbePath:     *probePath,
-		TLogPath:      *tlog,
-	})
+	roots, err := evidence.ExpandTrustRoots(*trustRoot)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pqcverify: trust-root error:", err)
+		os.Exit(contracts.ExitEvidenceFailure)
+	}
+	vr := evidence.VerifyWithAnyTrustRootFull(evidence.VerifyRequest{
+		EnvelopePath: *envPath,
+		CBOMPath:     *cbomPath,
+		PolicyPath:   *policyPath,
+		ProbePath:    *probePath,
+		TLogPath:     *tlog,
+	}, roots)
 	if !vr.Valid {
 		fmt.Fprintf(os.Stderr, "pqcverify: FAILED — %s\n", strings.Join(vr.Errors, "; "))
 		os.Exit(contracts.ExitEvidenceFailure)

@@ -11,6 +11,8 @@ Copy-Item -Recurse (Join-Path $root "bin") (Join-Path $stage "bin")
 Copy-Item -Recurse (Join-Path $root "spec") (Join-Path $stage "spec")
 Copy-Item -Recurse (Join-Path $root "policies") (Join-Path $stage "policies")
 Copy-Item -Recurse (Join-Path $root "integrations") (Join-Path $stage "integrations")
+Copy-Item (Join-Path $root "LICENSE") (Join-Path $stage "LICENSE")
+Copy-Item (Join-Path $root "SECURITY.md") (Join-Path $stage "SECURITY.md")
 
 $sums = Get-ChildItem -Path $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
     $rel = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')

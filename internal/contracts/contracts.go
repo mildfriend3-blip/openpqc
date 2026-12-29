@@ -444,6 +444,50 @@ type BenchCase struct {
 	Status    string `json:"status"` // tp, fp, fn
 }
 
+// PortfolioReport aggregates policy evaluations across multiple repositories or services (organizational / CISO / CERT scale).
+type PortfolioReport struct {
+	SchemaVersion     string             `json:"schemaVersion"`
+	Timestamp         string             `json:"timestamp"`
+	ServiceCount      int                `json:"serviceCount"`
+	PassCount         int                `json:"passCount"`
+	WaivedCount       int                `json:"waivedCount"`
+	FailCount         int                `json:"failCount"`
+	AverageRiskScore  float64            `json:"averageRiskScore"`
+	MaxRiskScore      float64            `json:"maxRiskScore"`
+	TotalFindings     int                `json:"totalFindings"`
+	TotalBlocking     int                `json:"totalBlocking"`
+	TotalWarnings     int                `json:"totalWarnings"`
+	TotalWaived       int                `json:"totalWaived"`
+	TotalPQCSafe      int                `json:"totalPqcSafe"`
+	TotalHybrid       int                `json:"totalHybrid"`
+	ReadinessPercent  float64            `json:"readinessPercent"`
+	Services          []PortfolioService `json:"services"`
+	ExpiringWaivers   []ExpiringWaiver   `json:"expiringWaivers,omitempty"`
+	TopActions        []string           `json:"topActions,omitempty"`
+}
+
+type PortfolioService struct {
+	Service        string  `json:"service"`
+	Path           string  `json:"path"`
+	Profile        string  `json:"profile"`
+	Decision       string  `json:"decision"`
+	RiskScore      float64 `json:"riskScore"`
+	BlockingErrors int     `json:"blockingErrors"`
+	Warnings       int     `json:"warnings"`
+	WaivedCount    int     `json:"waivedCount"`
+	PQCSafeCount   int     `json:"pqcSafeCount"`
+	HybridCount    int     `json:"hybridCount"`
+	Timestamp      string  `json:"timestamp"`
+}
+
+type ExpiringWaiver struct {
+	Service   string `json:"service"`
+	WaiverID  string `json:"waiverId"`
+	Owner     string `json:"owner"`
+	ExpiresAt string `json:"expiresAt"`
+	DaysLeft  int    `json:"daysLeft"`
+}
+
 // Helpers.
 func NowRFC3339() string {
 	return time.Now().UTC().Format(time.RFC3339)

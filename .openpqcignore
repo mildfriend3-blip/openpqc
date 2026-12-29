@@ -1,0 +1,6 @@
+# Default OpenPQC scan ignore rules (override with --no-ignore)
+bin/
+releases/
+demo-output/
+examples/
+security/
